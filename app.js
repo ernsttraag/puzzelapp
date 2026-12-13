@@ -133,7 +133,7 @@ function show(v, arg) {
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
   if (v === 'puzzle') { back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Cryptogram'; renderAll(); }
-  if (v !== 'puzzle' && typing()) kb.blur();
+  if (v !== 'puzzle') setKbd(false);
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
 }
@@ -491,10 +491,40 @@ function renderProg() {
 function renderAll() { if (VIEW !== 'puzzle') return; renderGrid(); renderClues(); renderBar(); renderPop(); renderProg(); renderWho(); }
 
 /* ---------- invullen ---------- */
-const kb = $('#kb');
-const typing = () => document.activeElement === kb;
-function focusKb() { if (edit || ro) return; kb.value = ' '; try { kb.focus({ preventScroll: true }); kb.setSelectionRange(1, 1); } catch (e) {} }
-$('#grid').addEventListener('pointerdown', e => { if (typing()) e.preventDefault(); });
+/* eigen toetsenbord: het toetsenbord van de telefoon komt niet tevoorschijn */
+let kbdOpen = false;
+const typing = () => kbdOpen;
+const KBD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', '↔ZXCVBNM⌫'];
+(function buildKbd() {
+  const box = $('#kbd');
+  for (const row of KBD_ROWS) {
+    const r = document.createElement('div');
+    for (const ch of row) {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.k = ch; b.textContent = ch;
+      if (ch === '↔') { b.className = 'w'; b.setAttribute('aria-label', 'Richting wisselen'); }
+      if (ch === '⌫') { b.className = 'w'; b.setAttribute('aria-label', 'Wissen'); }
+      r.appendChild(b);
+    }
+    box.appendChild(r);
+  }
+  box.addEventListener('pointerdown', e => e.preventDefault());
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k;
+    if (k === '⌫') del();
+    else if (k === '↔') { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(cur.r, cur.c, o)) { dir = o; popFor = null; renderAll(); sendPresence(); } }
+    else put(k);
+    keepVisible();
+  });
+})();
+function setKbd(on) {
+  kbdOpen = !!on && !edit && !ro && VIEW === 'puzzle';
+  const k = $('#kbd'); k.hidden = !kbdOpen; document.body.classList.toggle('kbo', kbdOpen);
+  if (kbdOpen) { document.documentElement.style.setProperty('--kbh', k.offsetHeight + 'px'); keepVisible(); }
+  else document.documentElement.style.removeProperty('--kbh');
+  typeBtn();
+}
+function keepVisible() { if (!kbdOpen) return; requestAnimationFrame(() => { const el = $('#grid .cell.a'); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); }
+const focusKb = keepVisible;
 $('#grid').addEventListener('click', e => {
   const el = e.target.closest('.cell'); if (!el) return;
   const r = +el.dataset.r, c = +el.dataset.c;
@@ -510,22 +540,18 @@ $('#grid').addEventListener('click', e => {
   }
   popFor = r + ',' + c; renderAll(); sendPresence(); if (typing()) focusKb();
 });
-$('#bType').addEventListener('pointerdown', e => { if (typing()) e.preventDefault(); });
-$('#bType').onclick = () => { if (typing()) kb.blur(); else { if (!slotAt(cur.r, cur.c, dir) && slots[0]) { cur = { r: slots[0].r, c: slots[0].c }; dir = slots[0].dir; renderAll(); } focusKb(); } typeBtn(); };
+$('#bType').onclick = () => { if (kbdOpen) setKbd(false); else { if (!slotAt(cur.r, cur.c, dir) && slots[0]) { cur = { r: slots[0].r, c: slots[0].c }; dir = slots[0].dir; renderAll(); } setKbd(true); } };
 const typeBtn = () => { $('#bType').textContent = typing() ? 'Klaar' : 'Invullen'; };
-kb.addEventListener('focus', typeBtn); kb.addEventListener('blur', typeBtn);
-$('#clues').addEventListener('pointerdown', e => { if (typing() && e.target.closest('.cl li')) e.preventDefault(); });
 document.addEventListener('click', e => { if (!popFor) return; const t = e.target; if (t.closest('#grid') || t.closest('#pop') || t.closest('.cl li') || t.closest('#bType')) return; popFor = null; renderPop(); });
-document.addEventListener('keydown', e => { if (VIEW !== 'puzzle' || edit || e.target === kb || /^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || document.querySelector('.modal:not([hidden])')) return; handleKey(e); });
+document.addEventListener('keydown', e => { if (VIEW !== 'puzzle' || edit || /^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || document.querySelector('.modal:not([hidden])')) return; handleKey(e); });
 function step(d) { const s = slotAt(cur.r, cur.c, dir); if (!s) return; const i = s.cells.findIndex(([a, b]) => a === cur.r && b === cur.c), j = i + d; if (j >= 0 && j < s.cells.length) cur = { r: s.cells[j][0], c: s.cells[j][1] }; }
 function nextSlot(d) { const i = slots.indexOf(slotAt(cur.r, cur.c, dir)); const s = slots[(i + d + slots.length) % slots.length]; if (s) { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; } }
 function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; setFill(cur.r + ',' + cur.c, ch); step(1); popFor = null; renderAll(); sendPresence(); }
 function del() { if (ro) return; const k = cur.r + ',' + cur.c; if (P.fills[k]) setFill(k, ''); else { step(-1); if (fill(cur.r, cur.c)) setFill(cur.r + ',' + cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
 function move(dr, dc) {
   let r = cur.r + dr, c = cur.c + dc, ok = false; while (r >= 0 && c >= 0 && r < rows(P.grid) && c < cols(P.grid)) { if (P.grid[r][c] !== '#') { cur = { r, c }; ok = true; break; } r += dr; c += dc; } if (!ok) return;
-  const want = dc ? 'a' : 'd'; if (slotAt(cur.r, cur.c, want)) dir = want; popFor = startsAt(cur.r, cur.c).length ? cur.r + ',' + cur.c : null; renderAll(); sendPresence();
+  const want = dc ? 'a' : 'd'; if (slotAt(cur.r, cur.c, want)) dir = want; popFor = startsAt(cur.r, cur.c).length ? cur.r + ',' + cur.c : null; renderAll(); sendPresence(); keepVisible();
 }
-kb.addEventListener('keydown', e => { if (!edit) handleKey(e); });
 function handleKey(e) {
   const k = e.key;
   if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); del(); focusKb(); return; }
@@ -535,12 +561,7 @@ function handleKey(e) {
   else if (k === 'Enter' || k === ' ') { e.preventDefault(); const o = dir === 'a' ? 'd' : 'a'; if (slotAt(cur.r, cur.c, o)) { dir = o; renderAll(); sendPresence(); } }
   else if (/^[a-zA-Z]$/.test(k) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); put(k.toUpperCase()); focusKb(); }
 }
-kb.addEventListener('input', () => {
-  const v = kb.value;
-  if (v.length === 0) del(); else { const m = v.replace(/\s/g, '').normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-zA-Z]/g); if (m) put(m[m.length - 1].toUpperCase()); }
-  focusKb();
-});
-$('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s = slots[0]; if (!slotAt(cur.r, cur.c, dir) && s) { cur = { r: s.r, c: s.c }; dir = s.dir; } } renderAll(); };
+$('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s = slots[0]; if (!slotAt(cur.r, cur.c, dir) && s) { cur = { r: s.r, c: s.c }; dir = s.dir; } } else setKbd(false); renderAll(); };
 $('#bClear').onclick = async function () {
   if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Tik nogmaals'; setTimeout(() => { delete this.dataset.sure; this.textContent = 'Invulling wissen'; }, 3000); return; }
   delete this.dataset.sure; this.textContent = 'Invulling wissen';
