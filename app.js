@@ -163,10 +163,11 @@ function puzRow(p, from, actions) {
   sm.appendChild(document.createTextNode(dateTxt(p.created) + ' · ' + p.grid.length + '×' + p.grid[0].length)); o.appendChild(sm);
   o.onclick = () => { backTo = from === 'group' ? '#g-' + p.group : '#puzzels'; go(puzzleHash(p)); };
   li.appendChild(o);
-  for (const [t, f] of actions || []) { const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = t; b.onclick = () => f(b); li.appendChild(b); }
+  for (const [t, f] of actions || []) { const b = document.createElement('button'); b.type = 'button'; if (ICONS[t]) { b.className = 'btn ico'; b.innerHTML = ICONS[t]; b.title = t; b.setAttribute('aria-label', t); } else { b.className = 'btn'; b.textContent = t; } b.onclick = () => f(b); li.appendChild(b); }
   return li;
 }
-function twoTap(b, label, f) { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Zeker?'; setTimeout(() => { delete b.dataset.sure; b.textContent = label; }, 3000); return; } f(); }
+const ICONS={"Verplaats": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 7h6l2 2h10v10H3z\"/><path d=\"M11 14h6m-2-2 2 2-2 2\"/></svg>", "Verwijder": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13\"/></svg>", "Delen": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7\"/></svg>"};
+function twoTap(b, label, f) { if (!b.dataset.sure) { const h = b.innerHTML; b.dataset.sure = 1; b.textContent = 'Zeker?'; setTimeout(() => { delete b.dataset.sure; b.innerHTML = h; }, 3000); return; } f(); }
 function renderList() {
   const box = $('#listBox'); box.textContent = '';
   const all = allPuzzles();
