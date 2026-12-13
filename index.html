@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puzzelapp</title>
+<meta name="description" content="Samen cryptogrammen oplossen in groepen, live op je telefoon.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Archivo:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#111111,#eceff3);--mute:light-dark(#5d6168,#9aa1ab);--line:light-dark(#111,#cfd4da);--soft:light-dark(#f1f2f4,#1d2126);--hi:#ffd400;--word:#bfe0ff;--acc:light-dark(#0a58ca,#6eb0ff);--bad:light-dark(#c62828,#ff7b7b)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn{min-height:44px;padding:0 16px;border:2px solid var(--line);background:var(--bg);border-radius:8px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.on{background:var(--hi);color:#111;border-color:#111}
+.btn:disabled{opacity:.45;cursor:default}
+.btn svg{width:20px;height:20px;flex:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 16px;border-bottom:3px solid var(--line)}
+header h1{margin:0;font-weight:800;font-size:clamp(22px,3vw,30px);line-height:1.05;letter-spacing:-.01em;flex:1 1 200px}
+header h1 small{display:block;font-size:13px;font-weight:400;color:var(--mute);letter-spacing:0;margin-top:4px}
+#bBack{padding:0 12px}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+
+.view{max-width:860px;margin:0 auto;padding:20px 16px 40px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;margin-bottom:20px}
+.hero h2{font-size:clamp(30px,6vw,48px);line-height:1.05;margin:0;font-weight:800}
+.hero p{margin:10px 0 0;color:var(--mute);max-width:46ch}
+.mini{display:grid;grid-template-columns:repeat(5,22px);gap:2px;background:#555;border:3px solid #111}
+.mini i{width:22px;height:22px;background:#fff}.mini i.k{background:#111}.mini i.y{background:var(--hi)}.mini i.b{background:var(--word)}
+@media(max-width:420px){.mini{display:none}.hero{grid-template-columns:1fr}}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.tile{display:grid;gap:4px;text-align:start;padding:20px;border:3px solid var(--line);border-radius:12px;background:var(--bg);min-height:130px;align-content:start}
+.tile b{font-size:24px;font-weight:800;line-height:1.1}
+.tile span{color:var(--mute)}
+.tile em{font:700 40px/1 Archivo,sans-serif;font-style:normal;margin-top:auto}
+.tile.pri{background:var(--hi);color:#111;border-color:#111}.tile.pri span{color:#333}
+.resume{margin-top:12px;width:100%;justify-content:space-between;min-height:56px}
+.resume small{color:var(--mute);font-weight:400}
+.lst{list-style:none;margin:0;padding:0}
+.lst li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--soft)}
+.lst li button.open{flex:1 1 220px;text-align:start;background:none;border:0;padding:8px 0;min-height:52px;font-weight:600;font-size:17px}
+.lst li small{display:block;color:var(--mute);font-weight:400;font-size:14px}
+.tag{display:inline-block;font-size:12px;font-weight:700;background:var(--soft);border-radius:4px;padding:1px 6px;margin-inline-end:6px;color:var(--ink)}
+.view h3{font-size:15px;font-weight:800;margin:24px 0 4px;padding-bottom:4px;border-bottom:2px solid var(--line)}
+.note{color:var(--mute);font-size:14px;margin:8px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}.form label{display:grid;gap:4px;font-size:14px;flex:1 1 200px}
+input.txt,textarea.txt{min-height:44px;font-size:16px;padding:8px 10px;border:2px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
+textarea.txt{min-height:120px;font:13px/1.4 ui-monospace,monospace;resize:vertical}
+.invite{background:var(--soft);border-radius:8px;padding:14px;margin-top:12px}.invite p{margin:0 0 8px;font-size:14px}
+.code{font:700 28px/1.2 Archivo,sans-serif;letter-spacing:.08em}
+details{margin-top:24px}summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.sz{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sz input{width:5em}
+.msg{background:var(--soft);border-left:4px solid var(--acc);padding:8px 12px;border-radius:6px;margin:0 0 12px;font-size:15px}
+
+.app{display:grid;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.app{grid-template-columns:minmax(290px,380px) minmax(0,1fr);height:calc(100dvh - 80px)}.app aside{order:0;overflow:auto;border-inline-end:3px solid var(--line)}.app main{order:1;overflow:auto}}
+aside{order:2;padding:8px 16px 32px}
+aside h2{font-size:15px;font-weight:800;margin:18px 0 6px;padding-bottom:4px;border-bottom:2px solid var(--line)}
+aside p.n{margin:0 0 6px;color:var(--mute);font-size:14px}
+.cl{list-style:none;margin:0;padding:0}
+.cl li{display:grid;grid-template-columns:2.4em minmax(0,1fr);gap:4px;padding:8px;border-radius:6px;cursor:pointer;line-height:1.4}
+.cl li b{font-weight:800}
+.cl li.cur{background:var(--word);color:#111}
+.cl li.done span{color:var(--mute);text-decoration:line-through}
+.cl li.cur.done span{color:#444}
+.cl li em{color:var(--mute);font-style:normal}
+.cl li small{grid-column:2;color:var(--bad);font-size:13px}
+.cl textarea{width:100%;min-height:44px;font-size:16px;padding:6px 8px;border:1px solid var(--mute);border-radius:6px;background:var(--bg);resize:vertical}
+main{order:1;padding:14px 16px 24px}
+.ro{background:var(--soft);border-left:4px solid var(--acc);padding:8px 12px;border-radius:6px;margin:0 auto 12px;max-width:min(100%,80dvh);font-size:15px}
+.bar{display:flex;gap:10px;align-items:flex-start;background:var(--soft);border-radius:8px;padding:10px 12px;margin:0 auto 12px;max-width:min(100%,80dvh);min-height:52px;font-size:17px}
+#barTxt{flex:1;padding-top:2px}
+#barTxt b{display:block;font-size:14px;color:var(--mute);font-weight:800}
+#bType{flex:none}
+.bar.edit{background:var(--hi);color:#111;font-size:15px}.bar.edit #bType{display:none}
+.wrap{position:relative;max-width:min(100%,80dvh);margin:0 auto;container-type:inline-size}
+.grid{display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));border:3px solid #111;background:#555;gap:1px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.cell{position:relative;aspect-ratio:1;background:#fff;color:#111;display:grid;place-items:center;font:700 calc(58cqw / var(--c)) / 1 Archivo,sans-serif;text-transform:uppercase;cursor:pointer}
+.cell.k{background:#111}
+.cell.w{background:var(--word)}
+.cell.x{background:#ffc4c4}
+.cell.a{background:var(--hi)}
+.cell i{position:absolute;left:5%;top:3%;font:500 calc(24cqw / var(--c)) / 1 Archivo,sans-serif;font-style:normal;color:#333}
+.pop{position:absolute;z-index:5;left:0;width:min(100%,360px);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.4;box-shadow:0 6px 20px rgb(0 0 0 / .3)}
+.pop p{margin:0}.pop p+p{margin-top:6px}
+.pop b{font-weight:800}
+.who{max-width:min(100%,80dvh);margin:10px auto 0;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;align-items:center}
+.who span{display:inline-flex;align-items:center;gap:6px}.who span::before{content:"";width:12px;height:12px;border-radius:3px;background:var(--pc)}
+.foot{max-width:min(100%,80dvh);margin:12px auto 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;color:var(--mute);font-size:14px}
+#kb{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0}
+
+.modal{position:fixed;inset:0;z-index:20;background:rgb(0 0 0 / .6);display:grid;place-items:center;padding:16px}
+.sheet{background:var(--bg);color:var(--ink);border-radius:12px;width:min(100%,560px);max-height:calc(100dvh - 32px);overflow:auto;padding:20px}
+.sheet h2{margin:0 0 12px;font-size:24px;font-weight:800;line-height:1.1}
+</style>
+</head>
+<body>
+<header>
+  <button class="btn" id="bBack" type="button" aria-label="Terug" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 5l-7 7 7 7"/></svg><span id="backTxt">Menu</span></button>
+  <h1><span id="title">Puzzelapp</span><small id="sub">Samen puzzelen</small></h1>
+  <div class="tools"><button class="btn" id="bEdit" type="button" hidden>Bewerken</button></div>
+</header>
+
+<section class="view" id="vBoot"><p class="note" id="bootMsg">Laden…</p></section>
+
+<section class="view" id="vName" hidden>
+  <div class="hero"><div><h2>Welkom bij de Puzzelapp</h2><p>Hoe heet je? Je medespelers zien deze naam als je samen puzzelt.</p></div></div>
+  <div class="form"><label>Je naam <input class="txt" id="nameIn" maxlength="30" autocomplete="nickname"></label><button class="btn pri" id="bName" type="button">Verder</button></div>
+</section>
+
+<section class="view" id="vHome" hidden>
+  <div class="hero">
+    <div><h2>Cryptogrammen, samen opgelost</h2><p id="hello">Vul puzzels in op je telefoon en puzzel live mee met je groep.</p></div>
+    <div class="mini" aria-hidden="true"><i></i><i></i><i class="k"></i><i></i><i></i><i class="b"></i><i class="y"></i><i class="b"></i><i class="b"></i><i class="b"></i><i></i><i class="k"></i><i></i><i class="k"></i><i></i><i></i><i></i><i></i><i></i><i class="k"></i><i class="k"></i><i></i><i class="k"></i><i></i><i></i></div>
+  </div>
+  <div class="msg" id="homeMsg" hidden></div>
+  <div class="tiles">
+    <button class="tile" type="button" id="tPuz"><b>Mijn puzzels</b><span>Alle puzzels uit je groepen</span><em id="nPuz">–</em></button>
+    <button class="tile" type="button" id="tGrp"><b>Mijn groepen</b><span>Groepen, leden en uitnodigingen</span><em id="nGrp">–</em></button>
+    <button class="tile pri" type="button" id="tAdd"><b>Puzzel toevoegen</b><span>Plak een puzzelcode uit de Claude-app</span></button>
+  </div>
+  <button class="btn resume" type="button" id="bResume" hidden></button>
+  <p class="note">Je naam: <b id="myName"></b> · <button class="btn" type="button" id="bRename" style="min-height:36px;padding:0 10px">Wijzigen</button></p>
+</section>
+
+<section class="view" id="vList" hidden>
+  <div class="row" style="margin-top:0"><button class="btn pri" type="button" id="bAddL">Puzzel toevoegen</button></div>
+  <div id="listBox"></div>
+</section>
+
+<section class="view" id="vGroups" hidden>
+  <p class="note">Elke groep heeft zijn eigen puzzels. Alleen leden zien ze en vullen ze samen in.</p>
+  <div id="groupsBox"></div>
+  <div class="row"><button class="btn pri" type="button" id="bNewG">+ Nieuwe groep</button><button class="btn" type="button" id="bJoinG">Lid worden met code</button></div>
+  <div id="gForm"></div>
+</section>
+
+<section class="view" id="vGroup" hidden><div id="groupBox"></div></section>
+
+<div class="app" id="vPuzzle" hidden>
+  <aside id="clues" aria-label="Omschrijvingen"></aside>
+  <main>
+    <div class="ro" id="ro" hidden></div>
+    <div class="bar" id="bar"><div id="barTxt"></div><button class="btn pri" id="bType" type="button">Invullen</button></div>
+    <div class="wrap" id="wrap">
+      <div class="grid" id="grid" role="grid" aria-label="Puzzelrooster"></div>
+      <div class="pop" id="pop" hidden></div>
+    </div>
+    <div class="who" id="who" hidden></div>
+    <div class="foot"><span id="prog"></span><button class="btn" id="bClear" type="button">Invulling wissen</button></div>
+    <input id="kb" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Letter invoeren">
+  </main>
+</div>
+
+<div class="modal" id="mJoin" hidden>
+  <div class="sheet"><h2>Uitnodiging</h2><p id="joinTxt"></p><div class="row"><button class="btn pri" id="bJoinYes" type="button">Lid worden</button><button class="btn" id="bJoinNo" type="button">Niet nu</button></div></div>
+</div>
+<div class="modal" id="mAdd" hidden>
+  <div class="sheet">
+    <h2>Puzzel toevoegen</h2>
+    <p class="note">Scan de puzzel in de Claude-app, tik daar op <b>Exporteren</b> en plak de code hieronder.</p>
+    <textarea class="txt" id="addCode" placeholder="PUZZEL1:…" spellcheck="false"></textarea>
+    <p class="note" id="addInfo"></p>
+    <div id="addGroups" class="row"></div>
+    <details><summary>Of: leeg rooster maken</summary>
+      <div class="sz"><label>Rijen <input class="txt" id="nR" type="number" min="3" max="40" value="13"></label><label>Kolommen <input class="txt" id="nC" type="number" min="3" max="40" value="13"></label></div>
+      <p class="note">Kies daarna hierboven de groep; het rooster en de omschrijvingen vul je zelf in via Bewerken.</p>
+      <button class="btn" id="bUseEmpty" type="button">Leeg rooster gebruiken</button>
+    </details>
+    <div class="row"><button class="btn" id="bAddClose" type="button">Sluiten</button></div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

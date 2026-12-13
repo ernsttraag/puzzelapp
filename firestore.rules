@@ -1,0 +1,58 @@
+rules_version = '2';
+// Toegangsregels voor de Puzzelapp.
+// Alleen leden van een groep kunnen de puzzels, invulling en aanwezigheid van die groep lezen en schrijven.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function isMember(gid) {
+      return signedIn() && uid() in get(/databases/$(database)/documents/groups/$(gid)).data.members;
+    }
+
+    match /groups/{gid} {
+      // Wie de groepscode kent, mag de groepsnaam opvragen (nodig om lid te worden).
+      allow get: if signedIn();
+      // Een lijst van groepen geeft alleen groepen waar je lid van bent.
+      allow list: if signedIn() && uid() in resource.data.members;
+
+      allow create: if signedIn()
+        && request.resource.data.members == [uid()]
+        && request.resource.data.by == uid()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.names.keys().hasOnly([uid()]);
+
+      allow update: if signedIn() && (
+        // Lid worden of je eigen naam aanpassen: alleen jezelf toevoegen.
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+          && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([uid()])
+          && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0
+          && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([uid()]))
+        ||
+        // Groep verlaten: alleen jezelf weghalen.
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+          && resource.data.members.toSet().difference(request.resource.data.members.toSet()).hasOnly([uid()])
+          && request.resource.data.members.toSet().difference(resource.data.members.toSet()).size() == 0
+          && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([uid()]))
+        ||
+        // Leden mogen de groepsnaam wijzigen.
+        (uid() in resource.data.members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+          && request.resource.data.name is string && request.resource.data.name.size() <= 60)
+      );
+
+      allow delete: if signedIn() && resource.data.by == uid();
+
+      match /puzzles/{pid} {
+        allow read, write: if isMember(gid);
+      }
+      match /fills/{pid} {
+        allow read, write: if isMember(gid);
+      }
+      match /presence/{who} {
+        allow read: if isMember(gid);
+        allow write: if isMember(gid) && who == uid();
+      }
+    }
+  }
+}

@@ -1,0 +1,570 @@
+import { firebaseConfig } from './config.js';
+import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
+
+const $ = s => document.querySelector(s);
+const LS = 'puzzelapp.v1';
+const store = { get() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }, set(v) { try { localStorage.setItem(LS, JSON.stringify(v)); } catch (e) {} } };
+const local = Object.assign({ name: '', cur: null }, store.get());
+const COLORS = ['#e53935', '#8e24aa', '#1e88e5', '#00897b', '#f4511e', '#6d4c41', '#3949ab', '#c0ca33'];
+
+const DEMO_GRID = ["....#....", ".#.#.#.#.", ".........", ".#.#.#.#.", "....#....", ".#.#.#.#.", ".........", ".#.#.#.#.", "....#...."];
+const DEMO_A = ["Rivier stroomt door een rijk land", "Vrucht die je in een boom laat hangen", "Verwarde reiziger zoekt rust in het oosten", "Water bij de dijk is geen zee", "Kort gezegd: een koe in de wei", "Ingewikkelde oplossing voor wie niet raden kan", "Begin elk nieuw jaar opnieuw", "Schip zonder kapitein vaart toch"];
+const DEMO_D = ["Puzzelaar die alles omgekeerd ziet", "Hij staat aan het hoofd van de klas", "Klein dier verstopt in het kasteel", "Een deel van de rok", "Wie zoekt die vindt, aldus de detective", "Laatste woord van de dag"];
+
+let app, auth, db, uid = null;
+let groups = [], groupsReady = false;
+const spaces = {}; // groepscode -> {list, ready, un}
+let P = null, slots = [], cur = { r: 0, c: 0 }, dir = 'a', edit = false, popFor = null, ro = false;
+let VIEW = 'boot', GROUP = null, backTo = '#menu';
+let others = [];
+
+/* ---------- puzzellogica ---------- */
+const rows = g => g.length, cols = g => g[0].length;
+const blk = (g, r, c) => r < 0 || c < 0 || r >= g.length || c >= g[0].length || g[r][c] === '#';
+function computeSlots(g) {
+  const out = []; let n = 0;
+  for (let r = 0; r < rows(g); r++) for (let c = 0; c < cols(g); c++) {
+    if (blk(g, r, c)) continue;
+    const sa = blk(g, r, c - 1) && !blk(g, r, c + 1), sd = blk(g, r - 1, c) && !blk(g, r + 1, c);
+    if (sa || sd) n++;
+    if (sa) { const cells = []; for (let k = c; !blk(g, r, k); k++) cells.push([r, k]); out.push({ dir: 'a', r, c, num: String(n), cells }); }
+    if (sd) { const cells = []; for (let k = r; !blk(g, k, c); k++) cells.push([k, c]); out.push({ dir: 'd', r, c, num: String(n), cells }); }
+  }
+  return out;
+}
+const clueOf = s => (P.cl[s.dir] || {})[s.num] || '';
+function enumLen(t) { const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/); if (!m) return 0; return (m[1].match(/\d+/g) || []).reduce((a, b) => a + +b, 0); }
+const bad = s => { const L = enumLen(clueOf(s)); return L > 0 && L !== s.cells.length; };
+function looseClues() { const out = []; for (const d of ['a', 'd']) { const have = new Set(slots.filter(s => s.dir === d).map(s => s.num)); for (const n in P.cl[d] || {}) if (!have.has(n) && P.cl[d][n]) out.push({ dir: d, num: n, text: P.cl[d][n] }); } return out.sort((x, y) => x.num - y.num); }
+const slotAt = (r, c, d) => slots.find(s => s.dir === d && s.cells.some(([a, b]) => a === r && b === c));
+const startsAt = (r, c) => slots.filter(s => s.r === r && s.c === c);
+const fill = (r, c) => P.fills[r + ',' + c] || '';
+function demo() {
+  const p = { id: 'demo', title: 'Voorbeeldpuzzel', demo: true, grid: DEMO_GRID.slice(), cl: { a: {}, d: {} }, fills: {} };
+  let ia = 0, id = 0; for (const s of computeSlots(p.grid)) { const t = s.dir === 'a' ? DEMO_A[ia++] : DEMO_D[id++]; p.cl[s.dir][s.num] = (t || '') + ' (' + s.cells.length + ')'; }
+  return p;
+}
+function cleanPuzzle(d) {
+  const grid = Array.isArray(d.grid) ? d.grid.map(String).filter(x => /^[#.]+$/.test(x)) : [];
+  if (!grid.length) return null; const C = Math.max(...grid.map(x => x.length));
+  const cl = { a: {}, d: {} }; for (const k of ['a', 'd']) for (const [n, t] of Object.entries((d.cl && d.cl[k]) || {})) cl[k][String(n)] = String(t);
+  return { title: String(d.title || 'Cryptogram').slice(0, 100), grid: grid.map(x => x.padEnd(C, '#')), cl };
+}
+
+/* ---------- opslag ---------- */
+const gref = code => doc(db, 'groups', code);
+const pref = (code, id) => doc(db, 'groups', code, 'puzzles', id);
+const fref = (code, id) => doc(db, 'groups', code, 'fills', id);
+const groupName = code => { const g = groups.find(x => x.code === code); return g ? g.name : 'Groep'; };
+let metaT = null, metaDirty = false;
+function metaChanged() {
+  if (P.demo) return;
+  metaDirty = true; clearTimeout(metaT); const code = P.group, id = P.id, body = { title: P.title, grid: P.grid, cl: P.cl };
+  metaT = setTimeout(async () => { try { await updateDoc(pref(code, id), body); } catch (e) { writeFailed(e); } metaDirty = false; }, 700);
+}
+function setFill(k, v) {
+  if (v) P.fills[k] = v; else delete P.fills[k];
+  if (P.demo) return;
+  setDoc(fref(P.group, P.id), { cells: { [k.replace(',', '_')]: v || deleteField() } }, { merge: true }).catch(writeFailed);
+}
+function writeFailed(e) { console.warn(e); ro = true; note(''); renderAll(); }
+function note(t) { const el = $('#ro'); if (ro) t = 'Opslaan lukt niet. Ben je nog lid van deze groep? Controleer je internetverbinding.'; el.textContent = t; el.hidden = !t; }
+let unFills = null;
+function watchFills() {
+  if (unFills) unFills(); unFills = null;
+  if (!P || P.demo) return;
+  const id = P.id, code = P.group;
+  unFills = onSnapshot(fref(code, id), snap => {
+    if (!P || P.id !== id) return;
+    const remote = snap.exists() ? (snap.data().cells || {}) : {};
+    const f = {}; for (const k in remote) if (remote[k]) f[k.replace('_', ',')] = String(remote[k]).slice(0, 2);
+    P.fills = f; if (VIEW === 'puzzle') { renderGrid(); renderClues(); renderProg(); }
+  }, e => { console.warn(e); note('De invulling kon niet geladen worden.'); });
+}
+
+/* ---------- aanwezigheid: wie puzzelt mee ---------- */
+let unPres = null, presTimer = null, lastPres = '';
+function watchPresence() {
+  if (unPres) unPres(); unPres = null; others = [];
+  if (!P || P.demo) return;
+  const code = P.group, id = P.id;
+  unPres = onSnapshot(query(collection(db, 'groups', code, 'presence'), where('pz', '==', id)), sn => {
+    const now = Date.now();
+    others = sn.docs.filter(d => d.id !== uid).map(d => ({ id: d.id, ...d.data() })).filter(p => p.t && now - p.t.toMillis() < 90000);
+    if (VIEW === 'puzzle') { renderGrid(); renderWho(); }
+  }, () => {});
+}
+function sendPresence(force) {
+  if (!uid) return;
+  const on = VIEW === 'puzzle' && P && !P.demo;
+  const target = on ? P.group : (lastPres && JSON.parse(lastPres).g);
+  if (!target) return;
+  const pr = { g: target, pz: on ? P.id : null, r: on ? cur.r : null, c: on ? cur.c : null, name: local.name };
+  const s = JSON.stringify(pr); if (s === lastPres && !force) return; lastPres = on ? s : '';
+  setDoc(doc(db, 'groups', target, 'presence', uid), { pz: pr.pz, r: pr.r, c: pr.c, name: pr.name, t: serverTimestamp() }).catch(() => {});
+}
+setInterval(() => { if (VIEW === 'puzzle' && P && !P.demo && document.visibilityState === 'visible') sendPresence(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sendPresence(true); });
+function colorOf(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; }
+function paintOthers() {
+  const g = $('#grid');
+  for (const p of others) { const el = g.querySelector('[data-r="' + (+p.r) + '"][data-c="' + (+p.c) + '"]'); if (el) el.style.boxShadow = 'inset 0 0 0 3px ' + colorOf(p.id); }
+}
+function renderWho() {
+  const box = $('#who'); if (!others.length || VIEW !== 'puzzle') { box.hidden = true; return; }
+  box.textContent = ''; const lab = document.createElement('b'); lab.textContent = 'Puzzelt mee:'; box.appendChild(lab);
+  for (const p of others) { const s = document.createElement('span'); s.style.setProperty('--pc', colorOf(p.id)); s.textContent = String(p.name || 'Iemand').slice(0, 30); box.appendChild(s); }
+  box.hidden = false;
+}
+
+/* ---------- schermen ---------- */
+const puzzleHash = p => p.demo ? '#voorbeeld' : '#g-' + p.group + '-' + p.id;
+function go(h) { if (location.hash !== h) location.hash = h; else route(); }
+function setHead(t, s) { $('#title').textContent = t; $('#sub').textContent = s; }
+function show(v, arg) {
+  const prev = VIEW; VIEW = v; GROUP = v === 'group' ? arg : null;
+  const map = { boot: '#vBoot', name: '#vName', home: '#vHome', list: '#vList', groups: '#vGroups', group: '#vGroup', puzzle: '#vPuzzle' };
+  for (const k in map) $(map[k]).hidden = k !== v;
+  $('#bEdit').hidden = v !== 'puzzle';
+  const back = $('#bBack'); back.hidden = ['home', 'boot', 'name'].includes(v);
+  if (v === 'home') { setHead('Puzzelapp', 'Samen puzzelen'); renderHome(); backTo = '#menu'; }
+  if (v === 'name') { setHead('Puzzelapp', 'Welkom'); $('#nameIn').value = local.name || ''; }
+  if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
+  if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
+  if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
+  if (v === 'puzzle') { back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Cryptogram'; renderAll(); }
+  if (v !== 'puzzle' && typing()) kb.blur();
+  if (prev === 'puzzle' || v === 'puzzle') sendPresence();
+  scrollTo(0, 0);
+}
+$('#bBack').onclick = () => go($('#bBack').dataset.to || '#menu');
+
+function allPuzzles() {
+  const out = [];
+  for (const g of groups) { const sp = spaces[g.code]; if (sp) for (const p of sp.list) out.push(p); }
+  return out.sort((a, b) => (b.created || 0) - (a.created || 0));
+}
+const spacesReady = () => groupsReady && groups.every(g => spaces[g.code] && spaces[g.code].ready);
+function renderHome() {
+  const all = allPuzzles();
+  $('#nPuz').textContent = spacesReady() ? all.length : '…';
+  $('#nGrp').textContent = groupsReady ? groups.length : '…';
+  $('#myName').textContent = local.name;
+  $('#hello').textContent = 'Hoi ' + local.name + '! Vul puzzels in op je telefoon en puzzel live mee met je groep.';
+  const r = $('#bResume'), last = local.cur && all.find(p => p.group + '/' + p.id === local.cur);
+  if (last) { r.hidden = false; r.textContent = ''; const t = document.createElement('span'); t.textContent = 'Verder puzzelen: ' + last.title; const s = document.createElement('small'); s.textContent = groupName(last.group); r.append(t, s); r.onclick = () => { backTo = '#menu'; go(puzzleHash(last)); }; }
+  else r.hidden = true;
+}
+const dateTxt = t => new Date(t || Date.now()).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
+function puzRow(p, from, actions) {
+  const li = document.createElement('li'), o = document.createElement('button'), sm = document.createElement('small');
+  o.className = 'open'; o.type = 'button'; o.textContent = p.title;
+  if (from !== 'group') { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = groupName(p.group); sm.appendChild(tag); }
+  sm.appendChild(document.createTextNode(dateTxt(p.created) + ' · ' + p.grid.length + '×' + p.grid[0].length)); o.appendChild(sm);
+  o.onclick = () => { backTo = from === 'group' ? '#g-' + p.group : '#puzzels'; go(puzzleHash(p)); };
+  li.appendChild(o);
+  for (const [t, f] of actions || []) { const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = t; b.onclick = () => f(b); li.appendChild(b); }
+  return li;
+}
+function twoTap(b, label, f) { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Zeker?'; setTimeout(() => { delete b.dataset.sure; b.textContent = label; }, 3000); return; } f(); }
+function renderList() {
+  const box = $('#listBox'); box.textContent = '';
+  const all = allPuzzles();
+  const h = document.createElement('h3'); h.textContent = all.length ? all.length + ' puzzel' + (all.length > 1 ? 's' : '') : (spacesReady() ? 'Nog geen puzzels' : 'Laden…'); box.appendChild(h);
+  if (!all.length && spacesReady()) {
+    const n = document.createElement('p'); n.className = 'note'; n.textContent = groups.length ? 'Voeg een puzzel toe met een code uit de Claude-app, of bekijk de voorbeeldpuzzel.' : 'Maak eerst een groep of word lid van een groep via Mijn groepen. Je kunt ook de voorbeeldpuzzel bekijken.'; box.appendChild(n);
+    const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = 'Voorbeeldpuzzel openen'; b.onclick = () => { backTo = '#puzzels'; go('#voorbeeld'); }; box.appendChild(b);
+  }
+  const ul = document.createElement('ul'); ul.className = 'lst';
+  for (const p of all) ul.appendChild(puzRow(p, 'list', [['Verplaats', () => pickMove(p, '#listBox')], ['Verwijder', b => twoTap(b, 'Verwijder', () => removePuzzle(p))]]));
+  box.appendChild(ul);
+}
+function chooser(boxSel, text, opts, f) {
+  const box = $(boxSel), old = box.querySelector('.invite.pick'); if (old) old.remove();
+  const w = document.createElement('div'); w.className = 'invite pick';
+  const t = document.createElement('p'); t.textContent = text; w.appendChild(t);
+  const row = document.createElement('div'); row.className = 'row';
+  for (const [label, v] of opts) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = label; b.onclick = async () => { for (const x of row.children) x.disabled = true; t.textContent = 'Bezig…'; await f(v); w.remove(); }; row.appendChild(b); }
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'btn'; x.textContent = 'Annuleren'; x.onclick = () => w.remove(); row.appendChild(x);
+  w.appendChild(row); box.prepend(w); scrollTo(0, 0);
+}
+function pickMove(p, boxSel) {
+  const o = groups.filter(g => g.code !== p.group).map(g => [g.name, g.code]);
+  chooser(boxSel, o.length ? 'Naar welke groep wil je "' + p.title + '" verplaatsen? De invulling gaat mee.' : 'Er is geen andere groep. Maak er een via Mijn groepen.', o, code => movePuzzle(p, code));
+}
+function renderGroups() {
+  const box = $('#groupsBox'); box.textContent = '';
+  const ul = document.createElement('ul'); ul.className = 'lst';
+  if (!groupsReady) { const li = document.createElement('li'); li.textContent = 'Laden…'; ul.appendChild(li); }
+  for (const g of groups) {
+    const sp = spaces[g.code], li = document.createElement('li'), o = document.createElement('button'), s = document.createElement('small');
+    o.className = 'open'; o.type = 'button'; o.textContent = g.name;
+    s.textContent = g.members.length + ' ' + (g.members.length === 1 ? 'lid' : 'leden') + ' · ' + (sp && sp.ready ? sp.list.length + ' puzzel' + (sp.list.length === 1 ? '' : 's') : '…');
+    o.appendChild(s); o.onclick = () => go('#g-' + g.code); li.appendChild(o); ul.appendChild(li);
+  }
+  if (groupsReady && !groups.length) { const n = document.createElement('p'); n.className = 'note'; n.textContent = 'Je bent nog geen lid van een groep. Maak er een of word lid met een code die je hebt gekregen.'; box.appendChild(n); }
+  box.appendChild(ul);
+}
+function renderGroup() {
+  const code = GROUP, box = $('#groupBox'), g = groups.find(x => x.code === code); box.textContent = '';
+  if (!g) return;
+  setHead(g.name, 'Groep');
+  const sp = spaces[code];
+  const top = document.createElement('div'); top.className = 'row'; top.style.marginTop = '0';
+  const ns = document.createElement('button'); ns.type = 'button'; ns.className = 'btn pri'; ns.textContent = 'Puzzel toevoegen aan deze groep'; ns.onclick = () => openAdd(code); top.appendChild(ns); box.appendChild(top);
+  const info = document.createElement('p'); info.className = 'note';
+  const names = g.members.map(m => (g.names && g.names[m]) || 'Iemand');
+  info.textContent = g.members.length + ' ' + (g.members.length === 1 ? 'lid' : 'leden') + ': ' + names.join(', ') + '.';
+  box.appendChild(info);
+  const h = document.createElement('h3'); h.textContent = 'Puzzels'; box.appendChild(h);
+  const ul = document.createElement('ul'); ul.className = 'lst';
+  if (!sp || !sp.ready) { const li = document.createElement('li'); li.textContent = 'Laden…'; ul.appendChild(li); }
+  else if (!sp.list.length) { const li = document.createElement('li'); li.textContent = 'Nog geen puzzels in deze groep.'; ul.appendChild(li); }
+  if (sp) for (const p of sp.list.slice().sort((a, b) => (b.created || 0) - (a.created || 0))) ul.appendChild(puzRow(p, 'group', [['Verplaats', () => pickMove(p, '#groupBox')], ['Verwijder', b => twoTap(b, 'Verwijder', () => removePuzzle(p))]]));
+  box.appendChild(ul);
+  const h2 = document.createElement('h3'); h2.textContent = 'Uitnodigen'; box.appendChild(h2);
+  const inv = document.createElement('div'); inv.className = 'invite';
+  const t = document.createElement('p'); t.textContent = 'Stuur deze groepscode naar wie je wilt uitnodigen. Die opent de app, kiest Mijn groepen → Lid worden met code. Of stuur de link naar deze pagina: daarmee krijgt de ander meteen de vraag om lid te worden.';
+  const c = document.createElement('div'); c.className = 'code'; c.textContent = code;
+  const row = document.createElement('div'); row.className = 'row';
+  const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn pri'; cp.textContent = 'Kopieer code';
+  cp.onclick = () => copy(cp, code, 'Kopieer code');
+  const cl = document.createElement('button'); cl.type = 'button'; cl.className = 'btn'; cl.textContent = 'Kopieer link';
+  cl.onclick = () => copy(cl, location.origin + location.pathname + '#g-' + code, 'Kopieer link');
+  const lv = document.createElement('button'); lv.type = 'button'; lv.className = 'btn'; lv.textContent = 'Groep verlaten'; lv.onclick = () => twoTap(lv, 'Groep verlaten', () => leaveGroup(code));
+  row.append(cp, cl, lv); inv.append(t, c, row); box.appendChild(inv);
+}
+async function copy(btn, text, label) { try { await navigator.clipboard.writeText(text); btn.textContent = 'Gekopieerd'; } catch (e) { btn.textContent = 'Kopiëren lukte niet'; } setTimeout(() => btn.textContent = label, 2500); }
+function form(box, label, ph, ok, f) {
+  box.textContent = ''; box.className = 'form';
+  const l = document.createElement('label'); l.textContent = label; const i = document.createElement('input'); i.className = 'txt'; i.placeholder = ph; i.maxLength = 60; l.appendChild(i);
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pri'; b.textContent = ok;
+  const run = async () => { if (!i.value.trim()) return; b.disabled = true; await f(i.value); b.disabled = false; }; b.onclick = run; i.onkeydown = e => { if (e.key === 'Enter') run(); };
+  box.append(l, b); i.focus();
+}
+function flash(t) { const f = $('#gForm'); let n = f.querySelector('.note'); if (!n) { n = document.createElement('p'); n.className = 'note'; n.style.flexBasis = '100%'; f.appendChild(n); } n.textContent = t; }
+$('#bNewG').onclick = () => form($('#gForm'), 'Naam van de groep', 'Bijv. Familie of Puzzelclub', 'Maken', async v => { try { const code = await createGroup(v); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash('Groep maken lukte niet.'); } });
+$('#bJoinG').onclick = () => form($('#gForm'), 'Groepscode', '10 tekens', 'Lid worden', async v => { const code = v.trim().toLowerCase().replace(/[^a-z0-9]/g, ''); const name = code.length === 10 ? await groupInfo(code) : null; if (!name) { flash('Geen groep gevonden met die code.'); return; } try { await joinGroup(code); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash('Lid worden lukte niet.'); } });
+$('#tPuz').onclick = () => go('#puzzels'); $('#tGrp').onclick = () => go('#groepen');
+$('#tAdd').onclick = () => openAdd(null); $('#bAddL').onclick = () => openAdd(null);
+$('#bRename').onclick = () => go('#naam');
+
+/* ---------- groepen ---------- */
+function newCode() { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (const x of crypto.getRandomValues(new Uint8Array(10))) s += a[x % a.length]; return s; }
+async function createGroup(name) {
+  const code = newCode(); name = String(name).trim().slice(0, 60) || 'Mijn groep';
+  await setDoc(gref(code), { name, by: uid, created: Date.now(), members: [uid], names: { [uid]: local.name } });
+  return code;
+}
+async function groupInfo(code) { try { const s = await getDoc(gref(code)); return s.exists() ? String(s.data().name || 'Groep') : null; } catch (e) { return null; } }
+async function joinGroup(code) {
+  const s = await getDoc(gref(code)); if (!s.exists()) throw new Error('bestaat niet');
+  const d = s.data(); const members = Array.isArray(d.members) ? d.members.slice() : [];
+  if (!members.includes(uid)) members.push(uid);
+  await updateDoc(gref(code), { members, names: { ...(d.names || {}), [uid]: local.name } });
+}
+async function leaveGroup(code) {
+  try {
+    const s = await getDoc(gref(code)); const d = s.data();
+    const names = { ...(d.names || {}) }; delete names[uid];
+    await updateDoc(gref(code), { members: d.members.filter(m => m !== uid), names });
+    try { await deleteDoc(doc(db, 'groups', code, 'presence', uid)); } catch (e) {}
+  } catch (e) { console.warn(e); }
+  go('#groepen');
+}
+async function syncMyName() { // naam in al je groepen bijwerken
+  for (const g of groups) if (g.names && g.names[uid] !== local.name) {
+    try { await updateDoc(gref(g.code), { members: g.members, names: { ...g.names, [uid]: local.name } }); } catch (e) {}
+  }
+}
+async function askJoin(code) {
+  const m = $('#mJoin'), t = $('#joinTxt'); m.hidden = false; t.textContent = 'Uitnodiging ophalen…'; $('#bJoinYes').hidden = true;
+  $('#bJoinNo').onclick = () => { m.hidden = true; go('#menu'); };
+  const name = await groupInfo(code);
+  if (!name) { t.textContent = 'Deze uitnodiging hoort bij een groep die niet (meer) bestaat.'; return; }
+  $('#bJoinYes').hidden = false; t.textContent = 'Je bent uitgenodigd voor de groep "' + name + '". Lid worden?';
+  $('#bJoinYes').onclick = async () => { $('#bJoinYes').disabled = true; try { await joinGroup(code); m.hidden = true; waiting = true; } catch (e) { t.textContent = 'Lid worden lukte niet.'; } $('#bJoinYes').disabled = false; };
+}
+function watchGroups() {
+  onSnapshot(query(collection(db, 'groups'), where('members', 'array-contains', uid)), sn => {
+    groups = sn.docs.map(d => { const x = d.data(); return { code: d.id, name: String(x.name || 'Groep').slice(0, 60), members: Array.isArray(x.members) ? x.members : [], names: x.names || {} }; }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const g of groups) watchSpace(g.code);
+    for (const k of Object.keys(spaces)) if (!groups.some(g => g.code === k)) { spaces[k].un(); delete spaces[k]; }
+    groupsReady = true; refresh();
+  }, e => { console.warn(e); groupsReady = true; boot('De groepen konden niet geladen worden. Controleer of Firestore en de toegangsregels zijn ingesteld.'); });
+}
+function watchSpace(code) {
+  if (spaces[code]) return; const sp = spaces[code] = { list: [], ready: false, un: null };
+  sp.un = onSnapshot(collection(db, 'groups', code, 'puzzles'), snap => {
+    sp.list = snap.docs.map(d => { const c = cleanPuzzle(d.data()); return c && { ...c, id: d.id, group: code, created: +d.data().created || 0 }; }).filter(Boolean);
+    sp.ready = true;
+    if (P && !P.demo && P.group === code) {
+      const d = sp.list.find(x => x.id === P.id);
+      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title]) !== JSON.stringify([P.grid, P.cl, P.title])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; load(P, true); } }
+      else if (!d && VIEW === 'puzzle') go(backTo || '#menu');
+    }
+    refresh();
+  }, () => { sp.ready = true; refresh(); });
+}
+function refresh() { if (VIEW === 'home') renderHome(); else if (VIEW === 'list') renderList(); else if (VIEW === 'groups') renderGroups(); else if (VIEW === 'group') renderGroup(); if (waiting) route(); }
+
+/* ---------- puzzels toevoegen, verplaatsen, verwijderen ---------- */
+async function decodePuzzle(text) {
+  text = String(text).trim();
+  let json;
+  if (/^PUZZEL1:/i.test(text)) {
+    const b64 = text.slice(8).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const ds = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
+    json = await new Response(ds).text();
+  } else json = text;
+  const p = cleanPuzzle(JSON.parse(json));
+  if (!p) throw new Error('geen rooster');
+  return p;
+}
+let addTarget = null;
+function openAdd(code) {
+  addTarget = code; $('#mAdd').hidden = false; $('#addCode').value = ''; $('#addInfo').textContent = '';
+  const box = $('#addGroups'); box.textContent = '';
+  const list = code ? groups.filter(g => g.code === code) : groups;
+  if (!list.length) { $('#addInfo').textContent = 'Je hebt nog geen groep. Maak er eerst een via Mijn groepen.'; return; }
+  for (const g of list) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pri'; b.textContent = code ? 'Toevoegen' : 'Toevoegen aan ' + g.name; b.onclick = () => addFromCode(g.code, b); box.appendChild(b); }
+}
+$('#bAddClose').onclick = () => { $('#mAdd').hidden = true; };
+async function addFromCode(code, btn) {
+  const info = $('#addInfo');
+  let p; try { p = await decodePuzzle($('#addCode').value); } catch (e) { info.textContent = 'Deze code wordt niet herkend. Kopieer hem opnieuw in de Claude-app met Exporteren.'; return; }
+  btn.disabled = true; info.textContent = 'Toevoegen…';
+  try { await addPuzzle(p, code); $('#mAdd').hidden = true; } catch (e) { console.warn(e); info.textContent = 'Toevoegen lukte niet.'; }
+  btn.disabled = false;
+}
+$('#bUseEmpty').onclick = () => {
+  const r = Math.max(3, Math.min(40, +$('#nR').value || 13)), c = Math.max(3, Math.min(40, +$('#nC').value || 13));
+  $('#addCode').value = JSON.stringify({ title: 'Eigen rooster', grid: Array.from({ length: r }, () => '.'.repeat(c)), cl: { a: {}, d: {} } });
+  $('#addInfo').textContent = 'Leeg rooster klaargezet. Kies nu de groep hierboven.';
+};
+async function addPuzzle(p, code) {
+  const id = 'p' + Date.now();
+  await setDoc(pref(code, id), { title: p.title, grid: p.grid, cl: p.cl, created: Date.now(), by: uid });
+  await setDoc(fref(code, id), { cells: {} });
+  backTo = '#g-' + code;
+  const full = { ...p, id, group: code, created: Date.now(), fills: {} };
+  load(full); go(puzzleHash(full));
+}
+async function movePuzzle(p, code) {
+  try {
+    const fs = await getDoc(fref(p.group, p.id)); const cells = fs.exists() ? { ...(fs.data().cells || {}) } : {};
+    await setDoc(pref(code, p.id), { title: p.title, grid: p.grid, cl: p.cl, created: p.created || Date.now(), by: uid });
+    await setDoc(fref(code, p.id), { cells });
+    const from = p.group;
+    if (P && P.id === p.id && P.group === from) { P.group = code; watchFills(); watchPresence(); if (VIEW === 'puzzle') history.replaceState(null, '', puzzleHash(P)); }
+    await deleteDoc(pref(from, p.id)); await deleteDoc(fref(from, p.id));
+  } catch (e) { console.warn(e); alert2('Verplaatsen lukte niet.'); }
+}
+async function removePuzzle(p) { try { await deleteDoc(pref(p.group, p.id)); await deleteDoc(fref(p.group, p.id)); } catch (e) { alert2('Verwijderen lukte niet.'); } }
+function alert2(t) { const m = $('#homeMsg'); m.textContent = t; m.hidden = false; go('#menu'); setTimeout(() => { m.hidden = true; }, 6000); }
+
+/* ---------- puzzel tonen ---------- */
+function load(p, keepCursor) {
+  const same = P && P.id === p.id && P.group === p.group; P = p; if (!P.fills) P.fills = {}; slots = computeSlots(P.grid);
+  if (!(same && keepCursor && !blk(P.grid, cur.r, cur.c))) { const f = slots[0]; cur = f ? { r: f.r, c: f.c } : { r: 0, c: 0 }; dir = f ? f.dir : 'a'; popFor = null; }
+  if (!same) { edit = false; ro = false; watchFills(); watchPresence(); if (!P.demo) { local.cur = P.group + '/' + P.id; store.set(local); } }
+  if (VIEW === 'puzzle') { $('#title').textContent = P.title; renderAll(); }
+  note('');
+}
+function openPuzzle(p) { if (!P || P.id !== p.id || P.group !== p.group) load({ ...p, fills: {} }); show('puzzle'); }
+function subtitle() {
+  if (P.demo) return 'Voorbeeldpuzzel';
+  const tot = Object.values(P.cl.a).filter(Boolean).length + Object.values(P.cl.d).filter(Boolean).length;
+  const ok = slots.filter(s => clueOf(s) && !bad(s)).length;
+  return groupName(P.group) + ' · ' + P.grid.length + ' × ' + P.grid[0].length + (tot ? ' · ' + ok + ' van ' + tot + ' omschrijvingen passen' : '');
+}
+const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+function renderGrid() {
+  const g = P.grid, el = $('#grid'); el.style.setProperty('--c', cols(g));
+  const nums = {}, wrong = new Set();
+  for (const s of slots) { const k = s.r + ',' + s.c; if (!nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); }
+  const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
+  let h = '';
+  for (let r = 0; r < rows(g); r++) for (let c = 0; c < cols(g); c++) {
+    const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
+    if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
+    h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + esc(fill(r, c))) + '</div>';
+  }
+  el.innerHTML = h; paintOthers();
+}
+function renderClues() {
+  const box = $('#clues'); box.innerHTML = '';
+  const act = edit ? null : slotAt(cur.r, cur.c, dir);
+  for (const [d, name] of [['a', 'Horizontaal'], ['d', 'Verticaal']]) {
+    const h = document.createElement('h2'); h.textContent = name; box.appendChild(h);
+    const ul = document.createElement('ul'); ul.className = 'cl';
+    for (const s of slots.filter(x => x.dir === d)) {
+      const li = document.createElement('li');
+      const b = document.createElement('b'); b.textContent = s.num; li.appendChild(b);
+      if (edit) {
+        const ta = document.createElement('textarea'); ta.value = clueOf(s); ta.placeholder = 'Omschrijving';
+        ta.oninput = () => { P.cl[d][s.num] = ta.value; metaChanged(); }; li.appendChild(ta);
+      } else {
+        const sp = document.createElement('span'), t = clueOf(s);
+        if (t) sp.textContent = t; else { const e = document.createElement('em'); e.textContent = '(geen omschrijving)'; sp.appendChild(e); }
+        li.appendChild(sp);
+        if (s.cells.every(([r, c]) => fill(r, c))) li.classList.add('done');
+        if (act === s) li.classList.add('cur');
+        li.onclick = () => { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; renderAll(); sendPresence(); if (typing()) focusKb(); };
+      }
+      if (bad(s)) { const w = document.createElement('small'); w.textContent = 'Rooster heeft hier ' + s.cells.length + ' vakjes, omschrijving vraagt ' + enumLen(clueOf(s)); li.appendChild(w); }
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+  }
+  const lo = looseClues();
+  if (lo.length) {
+    const h = document.createElement('h2'); h.textContent = 'Niet in het rooster gevonden (' + lo.length + ')'; box.appendChild(h);
+    const n = document.createElement('p'); n.className = 'n'; n.textContent = 'Voor deze nummers is geen beginvakje in het rooster. Herstel het rooster via Bewerken: de nummering past zich vanzelf aan.'; box.appendChild(n);
+    const ul = document.createElement('ul'); ul.className = 'cl';
+    for (const c of lo) { const li = document.createElement('li'), b = document.createElement('b'), sp = document.createElement('span'); b.textContent = c.num + (c.dir === 'a' ? 'H' : 'V'); sp.textContent = c.text; li.append(b, sp); ul.appendChild(li); }
+    box.appendChild(ul);
+  }
+  const c = box.querySelector('li.cur'); if (c && matchMedia('(min-width:860px)').matches) c.scrollIntoView({ block: 'nearest' });
+}
+function renderBar() {
+  const bar = $('#bar'), bt = $('#barTxt'); bar.className = 'bar'; bt.textContent = '';
+  if (edit) {
+    bar.classList.add('edit');
+    const n = slots.filter(bad).length, lo = looseClues().length;
+    bt.textContent = 'Bewerkmodus: tik op vakjes om ze zwart of wit te maken. ' + (n || lo ? 'Rood = lengte klopt niet met de omschrijving (' + n + ' woorden' + (lo ? ', ' + lo + ' nummers ontbreken' : '') + ').' : 'Alle omschrijvingen passen.'); return;
+  }
+  const s = slotAt(cur.r, cur.c, dir);
+  if (!s) bt.textContent = 'Tik op een vakje om te beginnen.';
+  else { const b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal'); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
+  $('#bType').disabled = ro;
+}
+function renderPop() {
+  const pop = $('#pop');
+  if (edit || !popFor || popFor !== cur.r + ',' + cur.c) { pop.hidden = true; return; }
+  const st = startsAt(cur.r, cur.c); if (!st.length) { pop.hidden = true; return; }
+  pop.textContent = '';
+  for (const s of st) { const p = document.createElement('p'), b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal: ' : ' verticaal: '); p.append(b, document.createTextNode(clueOf(s) || '(geen omschrijving)')); pop.appendChild(p); }
+  pop.hidden = false;
+  const cell = $('#grid').querySelector('[data-r="' + cur.r + '"][data-c="' + cur.c + '"]'), wr = $('#wrap'); if (!cell) return;
+  const cr = cell.getBoundingClientRect(), wb = wr.getBoundingClientRect();
+  const left = Math.max(0, Math.min(cr.left - wb.left, wb.width - pop.offsetWidth));
+  let top = cr.bottom - wb.top + 6;
+  if (top + pop.offsetHeight > wb.height && cr.top - wb.top > pop.offsetHeight + 6) top = cr.top - wb.top - pop.offsetHeight - 6;
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+}
+function renderProg() {
+  let tot = 0, f = 0; for (let r = 0; r < rows(P.grid); r++) for (let c = 0; c < cols(P.grid); c++) if (P.grid[r][c] !== '#') { tot++; if (fill(r, c)) f++; }
+  $('#prog').textContent = f + ' van ' + tot + ' vakjes ingevuld';
+  $('#sub').textContent = subtitle();
+  $('#bEdit').classList.toggle('on', edit); $('#bEdit').textContent = edit ? 'Klaar met bewerken' : 'Bewerken'; $('#bEdit').disabled = ro && !edit;
+  $('#bClear').disabled = ro;
+}
+function renderAll() { if (VIEW !== 'puzzle') return; renderGrid(); renderClues(); renderBar(); renderPop(); renderProg(); renderWho(); }
+
+/* ---------- invullen ---------- */
+const kb = $('#kb');
+const typing = () => document.activeElement === kb;
+function focusKb() { if (edit || ro) return; kb.value = ' '; try { kb.focus({ preventScroll: true }); kb.setSelectionRange(1, 1); } catch (e) {} }
+$('#grid').addEventListener('pointerdown', e => { if (typing()) e.preventDefault(); });
+$('#grid').addEventListener('click', e => {
+  const el = e.target.closest('.cell'); if (!el) return;
+  const r = +el.dataset.r, c = +el.dataset.c;
+  if (edit) {
+    const row = P.grid[r].split(''); row[c] = row[c] === '#' ? '.' : '#'; P.grid[r] = row.join('');
+    if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = computeSlots(P.grid); metaChanged(); renderAll(); return;
+  }
+  if (P.grid[r][c] === '#') { popFor = null; renderPop(); return; }
+  if (r === cur.r && c === cur.c) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+  else {
+    cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+    const st = startsAt(r, c); if (st.length && !st.some(s => s.dir === dir)) dir = st[0].dir;
+  }
+  popFor = r + ',' + c; renderAll(); sendPresence(); if (typing()) focusKb();
+});
+$('#bType').addEventListener('pointerdown', e => { if (typing()) e.preventDefault(); });
+$('#bType').onclick = () => { if (typing()) kb.blur(); else { if (!slotAt(cur.r, cur.c, dir) && slots[0]) { cur = { r: slots[0].r, c: slots[0].c }; dir = slots[0].dir; renderAll(); } focusKb(); } typeBtn(); };
+const typeBtn = () => { $('#bType').textContent = typing() ? 'Klaar' : 'Invullen'; };
+kb.addEventListener('focus', typeBtn); kb.addEventListener('blur', typeBtn);
+$('#clues').addEventListener('pointerdown', e => { if (typing() && e.target.closest('.cl li')) e.preventDefault(); });
+document.addEventListener('click', e => { if (!popFor) return; const t = e.target; if (t.closest('#grid') || t.closest('#pop') || t.closest('.cl li') || t.closest('#bType')) return; popFor = null; renderPop(); });
+document.addEventListener('keydown', e => { if (VIEW !== 'puzzle' || edit || e.target === kb || /^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || document.querySelector('.modal:not([hidden])')) return; handleKey(e); });
+function step(d) { const s = slotAt(cur.r, cur.c, dir); if (!s) return; const i = s.cells.findIndex(([a, b]) => a === cur.r && b === cur.c), j = i + d; if (j >= 0 && j < s.cells.length) cur = { r: s.cells[j][0], c: s.cells[j][1] }; }
+function nextSlot(d) { const i = slots.indexOf(slotAt(cur.r, cur.c, dir)); const s = slots[(i + d + slots.length) % slots.length]; if (s) { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; } }
+function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; setFill(cur.r + ',' + cur.c, ch); step(1); popFor = null; renderAll(); sendPresence(); }
+function del() { if (ro) return; const k = cur.r + ',' + cur.c; if (P.fills[k]) setFill(k, ''); else { step(-1); if (fill(cur.r, cur.c)) setFill(cur.r + ',' + cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
+function move(dr, dc) {
+  let r = cur.r + dr, c = cur.c + dc, ok = false; while (r >= 0 && c >= 0 && r < rows(P.grid) && c < cols(P.grid)) { if (P.grid[r][c] !== '#') { cur = { r, c }; ok = true; break; } r += dr; c += dc; } if (!ok) return;
+  const want = dc ? 'a' : 'd'; if (slotAt(cur.r, cur.c, want)) dir = want; popFor = startsAt(cur.r, cur.c).length ? cur.r + ',' + cur.c : null; renderAll(); sendPresence();
+}
+kb.addEventListener('keydown', e => { if (!edit) handleKey(e); });
+function handleKey(e) {
+  const k = e.key;
+  if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); del(); focusKb(); return; }
+  if (k === 'ArrowLeft') { e.preventDefault(); move(0, -1); } else if (k === 'ArrowRight') { e.preventDefault(); move(0, 1); }
+  else if (k === 'ArrowUp') { e.preventDefault(); move(-1, 0); } else if (k === 'ArrowDown') { e.preventDefault(); move(1, 0); }
+  else if (k === 'Tab') { e.preventDefault(); nextSlot(e.shiftKey ? -1 : 1); renderAll(); sendPresence(); }
+  else if (k === 'Enter' || k === ' ') { e.preventDefault(); const o = dir === 'a' ? 'd' : 'a'; if (slotAt(cur.r, cur.c, o)) { dir = o; renderAll(); sendPresence(); } }
+  else if (/^[a-zA-Z]$/.test(k) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); put(k.toUpperCase()); focusKb(); }
+}
+kb.addEventListener('input', () => {
+  const v = kb.value;
+  if (v.length === 0) del(); else { const m = v.replace(/\s/g, '').normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-zA-Z]/g); if (m) put(m[m.length - 1].toUpperCase()); }
+  focusKb();
+});
+$('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s = slots[0]; if (!slotAt(cur.r, cur.c, dir) && s) { cur = { r: s.r, c: s.c }; dir = s.dir; } } renderAll(); };
+$('#bClear').onclick = async function () {
+  if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Tik nogmaals'; setTimeout(() => { delete this.dataset.sure; this.textContent = 'Invulling wissen'; }, 3000); return; }
+  delete this.dataset.sure; this.textContent = 'Invulling wissen';
+  P.fills = {}; if (!P.demo) { try { await setDoc(fref(P.group, P.id), { cells: {} }); } catch (e) { writeFailed(e); } }
+  renderAll();
+};
+addEventListener('resize', () => { if (VIEW === 'puzzle') renderPop(); });
+
+/* ---------- naam ---------- */
+$('#bName').onclick = async () => {
+  const v = $('#nameIn').value.trim().slice(0, 30); if (!v) return;
+  local.name = v; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
+};
+$('#nameIn').onkeydown = e => { if (e.key === 'Enter') $('#bName').click(); };
+
+/* ---------- navigatie ---------- */
+let waiting = false, pendingHash = null;
+function route() {
+  waiting = false; const h = location.hash.slice(1); let m;
+  if (!uid) { waiting = true; return; }
+  if (!local.name || h === 'naam') { if (h !== 'naam' && h) pendingHash = '#' + h; return show('name'); }
+  if (P && '#' + h === puzzleHash(P)) return show('puzzle');
+  if (!h || h === 'menu') return show('home');
+  if (h === 'puzzels') return show('list');
+  if (h === 'groepen') return show('groups');
+  if (h === 'voorbeeld') { load(demo()); return show('puzzle'); }
+  if ((m = h.match(/^g-([a-z0-9]{10})(?:-([A-Za-z0-9]+))?$/))) {
+    const code = m[1], pid = m[2];
+    if (!groupsReady) { waiting = true; return show('home'); }
+    if (!groups.some(g => g.code === code)) { show('home'); return askJoin(code); }
+    $('#mJoin').hidden = true;
+    if (!pid) return show('group', code);
+    const sp = spaces[code], p = sp && sp.list.find(x => x.id === pid);
+    if (p) { if (backTo === '#menu' && VIEW !== 'list') backTo = '#g-' + code; return openPuzzle(p); }
+    if (!sp || !sp.ready) { waiting = true; return show('home'); }
+    return show('group', code);
+  }
+  show('home');
+}
+addEventListener('hashchange', route);
+
+/* ---------- opstarten ---------- */
+function boot(msg) { $('#bootMsg').textContent = msg; for (const id of ['#vName', '#vHome', '#vList', '#vGroups', '#vGroup', '#vPuzzle']) $(id).hidden = true; $('#vBoot').hidden = false; }
+if (/VUL-IN/.test(JSON.stringify(firebaseConfig))) boot('Deze app is nog niet gekoppeld aan Firebase. Vul config.js in (zie README).');
+else {
+  try {
+    app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app);
+    onAuthStateChanged(auth, user => {
+      if (!user) { signInAnonymously(auth).catch(e => { console.warn(e); boot('Inloggen lukt niet. Staat "Anoniem" aan bij Firebase Authentication?'); }); return; }
+      if (uid === user.uid) return;
+      uid = user.uid; watchGroups(); route();
+    });
+  } catch (e) { console.warn(e); boot('Firebase kon niet starten. Controleer config.js.'); }
+}
