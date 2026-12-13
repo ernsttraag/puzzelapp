@@ -332,16 +332,28 @@ async function decodePuzzle(text) {
 }
 let addTarget = null;
 function openAdd(code) {
-  addTarget = code; $('#mAdd').hidden = false; $('#addCode').value = ''; $('#addInfo').textContent = '';
+  addTarget = code; $('#mAdd').hidden = false; $('#addCode').value = ''; $('#addName').value = ''; nameTouched = false; $('#addInfo').textContent = '';
   const box = $('#addGroups'); box.textContent = '';
   const list = code ? groups.filter(g => g.code === code) : groups;
   if (!list.length) { $('#addInfo').textContent = 'Je hebt nog geen groep. Maak er eerst een via Mijn groepen.'; return; }
   for (const g of list) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pri'; b.textContent = code ? 'Toevoegen' : 'Toevoegen aan ' + g.name; b.onclick = () => addFromCode(g.code, b); box.appendChild(b); }
 }
 $('#bAddClose').onclick = () => { $('#mAdd').hidden = true; };
+let nameTouched = false;
+$('#addName').addEventListener('input', () => { nameTouched = true; });
+$('#addCode').addEventListener('input', async () => {
+  const v = $('#addCode').value.trim(); if (!v) { $('#addInfo').textContent = ''; return; }
+  try {
+    const p = await decodePuzzle(v);
+    const n = Object.values(p.cl.a).filter(Boolean).length + Object.values(p.cl.d).filter(Boolean).length;
+    $('#addInfo').textContent = 'Herkend: rooster van ' + p.grid.length + ' × ' + p.grid[0].length + (n ? ' met ' + n + ' omschrijvingen' : '') + '. Kies een naam en de groep.';
+    if (!nameTouched) $('#addName').value = p.title;
+  } catch (e) { $('#addInfo').textContent = 'Deze code wordt (nog) niet herkend.'; }
+});
 async function addFromCode(code, btn) {
   const info = $('#addInfo');
   let p; try { p = await decodePuzzle($('#addCode').value); } catch (e) { info.textContent = 'Deze code wordt niet herkend. Kopieer hem opnieuw in de Claude-app met Exporteren.'; return; }
+  const nm = $('#addName').value.trim().slice(0, 100); if (nm) p.title = nm;
   btn.disabled = true; info.textContent = 'Toevoegen…';
   try { await addPuzzle(p, code); $('#mAdd').hidden = true; } catch (e) { console.warn(e); info.textContent = 'Toevoegen lukte niet.'; }
   btn.disabled = false;
@@ -349,7 +361,8 @@ async function addFromCode(code, btn) {
 $('#bUseEmpty').onclick = () => {
   const r = Math.max(3, Math.min(40, +$('#nR').value || 13)), c = Math.max(3, Math.min(40, +$('#nC').value || 13));
   $('#addCode').value = JSON.stringify({ title: 'Eigen rooster', grid: Array.from({ length: r }, () => '.'.repeat(c)), cl: { a: {}, d: {} } });
-  $('#addInfo').textContent = 'Leeg rooster klaargezet. Kies nu de groep hierboven.';
+  if (!nameTouched) $('#addName').value = 'Eigen rooster';
+  $('#addInfo').textContent = 'Leeg rooster klaargezet. Kies een naam en de groep hierboven.';
 };
 async function addPuzzle(p, code) {
   const id = 'p' + Date.now();
@@ -404,6 +417,12 @@ function renderGrid() {
 function renderClues() {
   const box = $('#clues'); box.innerHTML = '';
   const act = edit ? null : slotAt(cur.r, cur.c, dir);
+  if (edit && !P.demo) {
+    const h = document.createElement('h2'); h.textContent = 'Naam van de puzzel'; box.appendChild(h);
+    const i = document.createElement('input'); i.className = 'txt'; i.maxLength = 100; i.value = P.title;
+    i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Cryptogram'; $('#title').textContent = P.title; metaChanged(); };
+    box.appendChild(i);
+  }
   for (const [d, name] of [['a', 'Horizontaal'], ['d', 'Verticaal']]) {
     const h = document.createElement('h2'); h.textContent = name; box.appendChild(h);
     const ul = document.createElement('ul'); ul.className = 'cl';
