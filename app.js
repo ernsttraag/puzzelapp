@@ -299,7 +299,7 @@ function watchGroups() {
     for (const g of groups) watchSpace(g.code);
     for (const k of Object.keys(spaces)) if (!groups.some(g => g.code === k)) { spaces[k].un(); delete spaces[k]; }
     groupsReady = true; refresh();
-  }, e => { console.warn(e); groupsReady = true; boot('De groepen konden niet geladen worden. Controleer of Firestore en de toegangsregels zijn ingesteld.'); });
+  }, e => { console.warn(e); groupsReady = true; boot(e.code === 'permission-denied' ? 'De database weigert de toegang (permission-denied). Zijn de regels uit firestore.rules geplakt bij Firestore → Rules en gepubliceerd?' : e.code === 'not-found' || /database|not.?found/i.test(e.message || '') ? 'Er is nog geen Firestore-database gevonden (' + (e.code || '') + '). Maak hem aan via Firestore Database → Create database.' : 'De groepen konden niet geladen worden (' + (e.code || 'onbekend') + ': ' + (e.message || '') + ').'); });
 }
 function watchSpace(code) {
   if (spaces[code]) return; const sp = spaces[code] = { list: [], ready: false, un: null };
