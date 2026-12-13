@@ -1,6 +1,6 @@
 # Puzzelapp
 
-Samen cryptogrammen oplossen in groepen, live op je telefoon. Iedereen met de link kan meedoen, zonder account: je vult alleen een naam in.
+Samen cryptogrammen oplossen in groepen, live op je telefoon. Iedereen met de link kan meedoen: log in met Google, of speel zonder account met alleen een naam.
 
 - **Groepen**: elke groep heeft zijn eigen puzzels. Alleen leden zien ze (afgedwongen door de toegangsregels van Firebase).
 - **Live samen invullen**: letters van anderen verschijnen direct, en je ziet in welk vakje je medespelers staan.
@@ -22,4 +22,5 @@ Samen cryptogrammen oplossen in groepen, live op je telefoon. Iedereen met de li
 3. Voeg een puzzel toe: scan hem in de Cryptogram scanner in Claude, tik op **Exporteren**, kopieer de code en plak die hier bij **Puzzel toevoegen**.
 
 ## Goed om te weten
-- Je identiteit is gekoppeld aan je browser. Open je de app op een ander apparaat of wis je je browsergegevens, dan ben je een nieuwe speler: word dan opnieuw lid met de groepscode.
+- Log in met Google om op al je apparaten dezelfde speler te zijn, met dezelfde puzzels en groepen.
+- Je kunt ook zonder account spelen. Je puzzels en groepen zijn dan gekoppeld aan je browser; via het menu kun je later alsnog een Google-account koppelen, en je groepen gaan dan mee.

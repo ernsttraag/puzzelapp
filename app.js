@@ -1,5 +1,5 @@
 import { firebaseConfig } from './config.js';
-import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
+import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
 
 const $ = s => document.querySelector(s);
 const LS = 'puzzelapp.v1';
@@ -128,7 +128,7 @@ function show(v, arg) {
   $('#bEdit').hidden = v !== 'puzzle';
   const back = $('#bBack'); back.hidden = ['home', 'boot', 'name'].includes(v);
   if (v === 'home') { setHead('Puzzelapp', 'Samen puzzelen'); renderHome(); backTo = '#menu'; }
-  if (v === 'name') { setHead('Puzzelapp', 'Welkom'); $('#nameIn').value = local.name || ''; }
+  if (v === 'name') { const first = !local.name; setHead('Puzzelapp', first ? 'Welkom' : 'Naam wijzigen'); $('#nameIn').value = local.name || ''; $('#loginBox').hidden = !first || !isAnon(); $('#nameH').textContent = first ? 'Welkom bij de Puzzelapp' : 'Hoe heet je?'; $('#nameP').textContent = first ? 'Log in met Google om op al je apparaten verder te puzzelen, of begin zonder account.' : 'Je medespelers zien deze naam als je samen puzzelt.'; $('#bName').textContent = first && isAnon() ? 'Verder zonder account' : 'Opslaan'; $('#bName').className = first && isAnon() ? 'btn' : 'btn pri'; }
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
@@ -149,7 +149,7 @@ function renderHome() {
   const all = allPuzzles();
   $('#nPuz').textContent = spacesReady() ? all.length : '…';
   $('#nGrp').textContent = groupsReady ? groups.length : '…';
-  $('#myName').textContent = local.name;
+  renderAccount();
   $('#hello').textContent = 'Hoi ' + local.name + '! Vul puzzels in op je telefoon en puzzel live mee met je groep.';
   const r = $('#bResume'), last = local.cur && all.find(p => p.group + '/' + p.id === local.cur);
   if (last) { r.hidden = false; r.textContent = ''; const t = document.createElement('span'); t.textContent = 'Verder puzzelen: ' + last.title; const s = document.createElement('small'); s.textContent = groupName(last.group); r.append(t, s); r.onclick = () => { backTo = '#menu'; go(puzzleHash(last)); }; }
@@ -286,8 +286,15 @@ async function askJoin(code) {
   $('#bJoinYes').hidden = false; t.textContent = 'Je bent uitgenodigd voor de groep "' + name + '". Lid worden?';
   $('#bJoinYes').onclick = async () => { $('#bJoinYes').disabled = true; try { await joinGroup(code); m.hidden = true; waiting = true; } catch (e) { t.textContent = 'Lid worden lukte niet.'; } $('#bJoinYes').disabled = false; };
 }
+let unGroups = null;
+function resetUser() {
+  if (unGroups) unGroups(); unGroups = null;
+  for (const k of Object.keys(spaces)) { spaces[k].un(); delete spaces[k]; }
+  if (unFills) unFills(); unFills = null; if (unPres) unPres(); unPres = null;
+  groups = []; groupsReady = false; P = null; others = []; lastPres = '';
+}
 function watchGroups() {
-  onSnapshot(query(collection(db, 'groups'), where('members', 'array-contains', uid)), sn => {
+  unGroups = onSnapshot(query(collection(db, 'groups'), where('members', 'array-contains', uid)), sn => {
     groups = sn.docs.map(d => { const x = d.data(); return { code: d.id, name: String(x.name || 'Groep').slice(0, 60), members: Array.isArray(x.members) ? x.members : [], names: x.names || {} }; }).sort((a, b) => a.name.localeCompare(b.name));
     for (const g of groups) watchSpace(g.code);
     for (const k of Object.keys(spaces)) if (!groups.some(g => g.code === k)) { spaces[k].un(); delete spaces[k]; }
@@ -523,6 +530,53 @@ $('#bClear').onclick = async function () {
 };
 addEventListener('resize', () => { if (VIEW === 'puzzle') renderPop(); });
 
+/* ---------- account ---------- */
+const isAnon = () => !auth || !auth.currentUser || auth.currentUser.isAnonymous;
+function renderAccount() {
+  const u = auth && auth.currentUser;
+  const mail = u && !u.isAnonymous ? (u.email || (u.providerData[0] && u.providerData[0].email) || '') : '';
+  $('#acctTxt').textContent = isAnon()
+    ? 'Je speelt als ' + local.name + ', zonder account. Je puzzels en groepen staan alleen op dit apparaat. Koppel een Google-account om ook op andere apparaten verder te puzzelen.'
+    : 'Je speelt als ' + local.name + ', ingelogd met Google' + (mail ? ' (' + mail + ')' : '') + '. Op elk apparaat waar je zo inlogt, zie je dezelfde puzzels en groepen.';
+  $('#bLink').hidden = !isAnon(); $('#bLogout').hidden = isAnon();
+}
+async function googleLogin(errEl) {
+  errEl.textContent = '';
+  const provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+  const oldGroups = groups.map(g => g.code);
+  try {
+    if (auth.currentUser && auth.currentUser.isAnonymous) {
+      try { await linkWithPopup(auth.currentUser, provider); afterGoogle(); return true; } // zelfde speler, nu met Google
+      catch (e) {
+        if (e.code !== 'auth/credential-already-in-use' && e.code !== 'auth/email-already-in-use') throw e;
+        // Dit Google-account bestaat al: overstappen en de groepen van dit apparaat meenemen.
+        const cred = GoogleAuthProvider.credentialFromError(e);
+        for (const code of oldGroups) await leaveGroupQuiet(code);
+        carryGroups = oldGroups;
+        await signInWithCredential(auth, cred); return true;
+      }
+    }
+    await signInWithPopup(auth, provider); return true;
+  } catch (e) {
+    console.warn(e);
+    errEl.textContent = e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request' ? '' :
+      e.code === 'auth/popup-blocked' ? 'Je browser blokkeerde het inlogvenster. Sta pop-ups toe voor deze site en probeer het opnieuw.' :
+      e.code === 'auth/operation-not-allowed' ? 'Inloggen met Google staat nog niet aan in Firebase (Authentication → Sign-in method → Google).' :
+      e.code === 'auth/unauthorized-domain' ? 'Dit domein staat niet bij de geautoriseerde domeinen in Firebase.' :
+      'Inloggen met Google lukte niet (' + (e.code || 'onbekend') + ').';
+    return false;
+  }
+}
+function googleName() { const u = auth.currentUser; const n = (u && u.displayName) || ''; return n.split(' ')[0].slice(0, 30); }
+function afterGoogle() { if (!local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); } syncMyName(); renderAccount(); }
+let carryGroups = null;
+async function leaveGroupQuiet(code) {
+  try { const s = await getDoc(gref(code)); const d = s.data(); const names = { ...(d.names || {}) }; delete names[uid]; await updateDoc(gref(code), { members: d.members.filter(m => m !== uid), names }); } catch (e) {}
+}
+$('#bGoogle').onclick = async () => { const b = $('#bGoogle'); b.disabled = true; if (await googleLogin($('#loginErr'))) { const n = $('#nameIn').value.trim(); if (n) { local.name = n.slice(0, 30); store.set(local); } if (!local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); } const h = pendingHash || '#menu'; pendingHash = null; go(h); } b.disabled = false; };
+$('#bLink').onclick = async () => { const b = $('#bLink'); b.disabled = true; await googleLogin($('#acctErr')); b.disabled = false; renderAccount(); };
+$('#bLogout').onclick = () => twoTap($('#bLogout'), 'Uitloggen', async () => { local.name = ''; local.cur = null; store.set(local); await signOut(auth); go('#menu'); });
+
 /* ---------- naam ---------- */
 $('#bName').onclick = async () => {
   const v = $('#nameIn').value.trim().slice(0, 30); if (!v) return;
@@ -564,8 +618,11 @@ else {
     app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app);
     onAuthStateChanged(auth, user => {
       if (!user) { signInAnonymously(auth).catch(e => { console.warn(e); boot('Inloggen lukt niet. Staat "Anoniem" aan bij Firebase Authentication?'); }); return; }
-      if (uid === user.uid) return;
-      uid = user.uid; watchGroups(); route();
+      if (uid === user.uid) { renderAccount(); return; }
+      resetUser(); uid = user.uid; watchGroups();
+      if (!user.isAnonymous && !local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); }
+      if (carryGroups) { const list = carryGroups; carryGroups = null; (async () => { for (const c of list) { try { await joinGroup(c); } catch (e) {} } })(); }
+      route();
     });
   } catch (e) { console.warn(e); boot('Firebase kon niet starten. Controleer config.js.'); }
 }
