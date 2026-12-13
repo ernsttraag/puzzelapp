@@ -1,11 +1,11 @@
-// Plak hier de instellingen van je Firebase-webapp.
-// Je vindt ze in de Firebase-console: Projectinstellingen → Algemeen → Jouw apps → SDK-instellingen en configuratie → "Config".
+// Instellingen van de Firebase-webapp "Puzzelapp".
 // Deze waarden zijn niet geheim: de toegangsregels in firestore.rules beschermen de gegevens.
 export const firebaseConfig = {
-  apiKey: "VUL-IN",
-  authDomain: "VUL-IN.firebaseapp.com",
-  projectId: "VUL-IN",
-  storageBucket: "VUL-IN.appspot.com",
-  messagingSenderId: "VUL-IN",
-  appId: "VUL-IN"
+  apiKey: "AIzaSyAdgiTHvmmoiO40NmxEYf22n3RJNE8LuHw",
+  authDomain: "puzzelapp-601a5.firebaseapp.com",
+  projectId: "puzzelapp-601a5",
+  storageBucket: "puzzelapp-601a5.firebasestorage.app",
+  messagingSenderId: "1095549620473",
+  appId: "1:1095549620473:web:2fba65bc1cd7a514091228",
+  measurementId: "G-9EHSK3T8PJ"
 };
