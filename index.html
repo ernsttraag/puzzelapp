@@ -88,6 +88,12 @@ main{order:1;padding:14px 16px 24px}
 #barTxt{flex:1;padding-top:2px}
 #barTxt b{display:block;font-size:14px;color:var(--mute);font-weight:800}
 #bType{flex:none}
+.barbtns{display:flex;flex-direction:column;gap:6px;flex:none}
+#bSug{min-height:36px;font-size:14px}#bSug.has{background:#6a1b9a;border-color:#6a1b9a;color:#fff}
+.cell.sg::after{content:"";position:absolute;right:6%;top:6%;width:22%;height:22%;border-radius:50%;background:#8e24aa}
+.sgc{grid-column:2;justify-self:start;border:0;background:#f3e5f5;color:#6a1b9a;font-size:13px;font-weight:700;border-radius:12px;padding:3px 10px;min-height:28px}
+.popsg{display:block;margin-top:8px;border:0;background:#f3e5f5;color:#6a1b9a;font-weight:700;border-radius:6px;padding:8px 10px;min-height:40px;width:100%;text-align:start}
+.sugl li{flex-wrap:nowrap}.sugl li div{flex:1}.sugl li b{display:block;font:700 20px/1.2 Archivo,sans-serif;letter-spacing:.06em}.sugl li small{color:var(--mute);font-size:13px}.sugl .warn{color:var(--bad)}.sugl li.empty{color:var(--mute);font-size:15px}
 .bar.edit{background:var(--hi);color:#111;font-size:15px}.bar.edit #bType{display:none}
 .wrap{position:relative;max-width:min(100%,80dvh);margin:0 auto;container-type:inline-size}
 .grid{display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));border:3px solid #111;background:#555;gap:1px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
@@ -166,7 +172,7 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
   <aside id="clues" aria-label="Omschrijvingen"></aside>
   <main>
     <div class="ro" id="ro" hidden></div>
-    <div class="bar" id="bar"><div id="barTxt"></div><button class="btn pri" id="bType" type="button">Invullen</button></div>
+    <div class="bar" id="bar"><div id="barTxt"></div><div class="barbtns"><button class="btn pri" id="bType" type="button">Invullen</button><button class="btn" id="bSug" type="button" hidden>Suggestie</button></div></div>
     <div class="wrap" id="wrap">
       <div class="grid" id="grid" role="grid" aria-label="Puzzelrooster"></div>
       <div class="pop" id="pop" hidden></div>
@@ -178,6 +184,15 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
 
 <div class="modal" id="mJoin" hidden>
   <div class="sheet"><h2>Uitnodiging</h2><p id="joinTxt"></p><div class="row"><button class="btn pri" id="bJoinYes" type="button">Lid worden</button><button class="btn" id="bJoinNo" type="button">Niet nu</button></div></div>
+</div>
+<div class="modal" id="mSug" hidden>
+  <div class="sheet">
+    <h2 id="sugH">Suggesties</h2>
+    <p class="note" id="sugClue"></p>
+    <ul class="lst sugl" id="sugList"></ul>
+    <div class="form"><label>Jouw suggestie <input class="txt" id="sugIn" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></label><button class="btn pri" id="bSugAdd" type="button">Toevoegen</button></div>
+    <div class="row"><button class="btn" id="bSugClose" type="button">Sluiten</button></div>
+  </div>
 </div>
 <div class="modal" id="mAdd" hidden>
   <div class="sheet">

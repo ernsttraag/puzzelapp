@@ -76,9 +76,11 @@ function watchFills() {
   const id = P.id, code = P.group;
   unFills = onSnapshot(fref(code, id), snap => {
     if (!P || P.id !== id) return;
-    const remote = snap.exists() ? (snap.data().cells || {}) : {};
+    const data = snap.exists() ? snap.data() : {}, remote = data.cells || {};
     const f = {}; for (const k in remote) if (remote[k]) f[k.replace('_', ',')] = String(remote[k]).slice(0, 2);
-    P.fills = f; if (VIEW === 'puzzle') { renderGrid(); renderClues(); renderProg(); }
+    P.fills = f; P.sug = cleanSug(data.sug);
+    if (VIEW === 'puzzle') { renderGrid(); renderClues(); renderBar(); renderProg(); }
+    if (!$('#mSug').hidden) renderSug();
   }, e => { console.warn(e); note('De invulling kon niet geladen worden.'); });
 }
 
@@ -133,7 +135,7 @@ function show(v, arg) {
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
   if (v === 'puzzle') { back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Cryptogram'; renderAll(); }
-  if (v !== 'puzzle') setKbd(false);
+  if (v !== 'puzzle') { setKbd(false); $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
 }
@@ -417,12 +419,14 @@ const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;'
 function renderGrid() {
   const g = P.grid, el = $('#grid'); el.style.setProperty('--c', cols(g));
   const nums = {}, wrong = new Set();
-  for (const s of slots) { const k = s.r + ',' + s.c; if (!nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); }
+  const sg = new Set();
+  for (const s of slots) { const k = s.r + ',' + s.c; if (!nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); }
   const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
   let h = '';
   for (let r = 0; r < rows(g); r++) for (let c = 0; c < cols(g); c++) {
     const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
     if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
+    if (sg.has(k)) cl += ' sg';
     h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + esc(fill(r, c))) + '</div>';
   }
   el.innerHTML = h; paintOthers();
@@ -451,6 +455,7 @@ function renderClues() {
         li.appendChild(sp);
         if (s.cells.every(([r, c]) => fill(r, c))) li.classList.add('done');
         if (act === s) li.classList.add('cur');
+        const n = sugList(s).length; if (n) { const t = document.createElement('button'); t.type = 'button'; t.className = 'sgc'; t.textContent = n + (n === 1 ? ' suggestie' : ' suggesties'); t.onclick = e => { e.stopPropagation(); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); openSug(s); }; li.appendChild(t); }
         li.onclick = () => { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; renderAll(); sendPresence(); if (typing()) focusKb(); };
       }
       if (bad(s)) { const w = document.createElement('small'); w.textContent = 'Rooster heeft hier ' + s.cells.length + ' vakjes, omschrijving vraagt ' + enumLen(clueOf(s)); li.appendChild(w); }
@@ -471,7 +476,7 @@ function renderClues() {
 function renderBar() {
   const bar = $('#bar'), bt = $('#barTxt'); bar.className = 'bar'; bt.textContent = '';
   if (edit) {
-    bar.classList.add('edit');
+    bar.classList.add('edit'); $('#bSug').hidden = true;
     const n = slots.filter(bad).length, lo = looseClues().length;
     bt.textContent = 'Bewerkmodus: tik op vakjes om ze zwart of wit te maken. ' + (n || lo ? 'Rood = lengte klopt niet met de omschrijving (' + n + ' woorden' + (lo ? ', ' + lo + ' nummers ontbreken' : '') + ').' : 'Alle omschrijvingen passen.'); return;
   }
@@ -479,6 +484,7 @@ function renderBar() {
   if (!s) bt.textContent = 'Tik op een vakje om te beginnen.';
   else { const b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal'); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
   $('#bType').disabled = ro;
+  const sb = $('#bSug'); sb.hidden = !s; if (s) { const n = sugList(s).length; sb.textContent = n ? 'Suggesties (' + n + ')' : 'Suggestie'; sb.classList.toggle('has', !!n); }
 }
 function renderPop() {
   const pop = $('#pop');
@@ -486,6 +492,7 @@ function renderPop() {
   const st = startsAt(cur.r, cur.c); if (!st.length) { pop.hidden = true; return; }
   pop.textContent = '';
   for (const s of st) { const p = document.createElement('p'), b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal: ' : ' verticaal: '); p.append(b, document.createTextNode(clueOf(s) || '(geen omschrijving)')); pop.appendChild(p); }
+  for (const s of st) { const n = sugList(s).length; if (!n) continue; const b = document.createElement('button'); b.type = 'button'; b.className = 'popsg'; b.textContent = n + (n === 1 ? ' suggestie' : ' suggesties') + ' bij ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal') + ' bekijken'; b.onclick = () => { dir = s.dir; renderAll(); openSug(s); }; pop.appendChild(b); }
   pop.hidden = false;
   const cell = $('#grid').querySelector('[data-r="' + cur.r + '"][data-c="' + cur.c + '"]'), wr = $('#wrap'); if (!cell) return;
   const cr = cell.getBoundingClientRect(), wb = wr.getBoundingClientRect();
@@ -578,10 +585,66 @@ $('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s 
 $('#bClear').onclick = async function () {
   if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Tik nogmaals'; setTimeout(() => { delete this.dataset.sure; this.textContent = 'Invulling wissen'; }, 3000); return; }
   delete this.dataset.sure; this.textContent = 'Invulling wissen';
-  P.fills = {}; if (!P.demo) { try { await setDoc(fref(P.group, P.id), { cells: {} }); } catch (e) { writeFailed(e); } }
+  P.fills = {}; if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: {} }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: {} }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
   renderAll();
 };
 addEventListener('resize', () => { if (VIEW === 'puzzle') renderPop(); });
+
+/* ---------- suggesties: twijfelwoorden per omschrijving ---------- */
+const slotKey = s => s.dir + s.num;
+function cleanSug(raw) {
+  const out = {};
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (!/^[ad]\d{1,3}$/.test(k) || !v || typeof v !== 'object') continue;
+    for (const [id, x] of Object.entries(v)) {
+      if (!x || typeof x !== 'object' || typeof x.text !== 'string') continue;
+      (out[k] = out[k] || {})[id] = { text: x.text.slice(0, 40), name: String(x.name || 'Iemand').slice(0, 30), by: String(x.by || ''), t: +x.t || 0 };
+    }
+  }
+  return out;
+}
+function sugList(s) { return Object.entries((P && P.sug && P.sug[slotKey(s)]) || {}).map(([id, x]) => ({ id, ...x })).sort((a, b) => a.t - b.t); }
+let sugSlot = null;
+function openSug(s) { sugSlot = { dir: s.dir, num: s.num }; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
+function curSugSlot() { return sugSlot && slots.find(x => x.dir === sugSlot.dir && x.num === sugSlot.num); }
+function renderSug() {
+  const s = curSugSlot(); if (!s) { $('#mSug').hidden = true; return; }
+  $('#sugH').textContent = 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+  $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
+  $('#sugIn').maxLength = Math.max(s.cells.length + 6, 12); $('#sugIn').placeholder = s.cells.length + ' letters';
+  const ul = $('#sugList'); ul.textContent = '';
+  const list = sugList(s);
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Nog geen suggesties. Twijfel je over een antwoord? Zet het hier neer, dan kunnen anderen meedenken.'; ul.appendChild(li); }
+  for (const x of list) {
+    const li = document.createElement('li'), w = document.createElement('div'), t = document.createElement('b'), m = document.createElement('small');
+    t.textContent = x.text.toUpperCase(); m.textContent = x.name + ' · ' + new Date(x.t).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const letters = x.text.toUpperCase().replace(/[^A-Z]/g, '');
+    if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het vak heeft er ' + s.cells.length; m.append(' · ', n); }
+    w.append(t, m); li.appendChild(w);
+    const use = document.createElement('button'); use.type = 'button'; use.className = 'btn'; use.textContent = 'Invullen'; use.disabled = ro || letters.length !== s.cells.length;
+    use.onclick = () => { s.cells.forEach(([r, c], i) => setFill(r + ',' + c, letters[i])); $('#mSug').hidden = true; cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); };
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn ico'; del.innerHTML = ICONS.Verwijder; del.title = 'Verwijder'; del.setAttribute('aria-label', 'Suggestie verwijderen'); del.disabled = ro;
+    del.onclick = () => twoTap(del, 'Verwijder', () => saveSug(s, x.id, null));
+    li.append(use, del); ul.appendChild(li);
+  }
+}
+function saveSug(s, id, val) {
+  const k = slotKey(s);
+  P.sug = P.sug || {}; P.sug[k] = { ...(P.sug[k] || {}) };
+  if (val) P.sug[k][id] = val; else delete P.sug[k][id];
+  renderSug(); renderGrid(); renderClues(); renderBar();
+  if (P.demo) return;
+  setDoc(fref(P.group, P.id), { sug: { [k]: { [id]: val || deleteField() } } }, { merge: true }).catch(writeFailed);
+}
+function addSug() {
+  const s = curSugSlot(), txt = $('#sugIn').value.trim().replace(/\s+/g, ' ').slice(0, 40); if (!s || !txt || ro) return;
+  saveSug(s, (uid || 'demo') + '_' + Date.now(), { text: txt, name: local.name || 'Iemand', by: uid || '', t: Date.now() });
+  $('#sugIn').value = '';
+}
+$('#bSugAdd').onclick = addSug;
+$('#sugIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addSug(); } };
+$('#bSugClose').onclick = () => { $('#mSug').hidden = true; };
+$('#bSug').onclick = () => { const s = slotAt(cur.r, cur.c, dir); if (s) openSug(s); };
 
 /* ---------- account ---------- */
 const isAnon = () => !auth || !auth.currentUser || auth.currentUser.isAnonymous;
