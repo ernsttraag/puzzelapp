@@ -670,9 +670,10 @@ function cleanSug(raw) {
 }
 function sugList(s) { return Object.entries((P && P.sug && P.sug[slotKey(s)]) || {}).map(([id, x]) => ({ id, ...x })).sort((a, b) => a.t - b.t); }
 let sugSlot = null;
-function openSug(s) { sugSlot = { dir: s.dir, num: s.num }; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
+function openSug(s) { sugAsking = false; sugSlot = { dir: s.dir, num: s.num }; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
 function curSugSlot() { return sugSlot && slots.find(x => x.dir === sugSlot.dir && x.num === sugSlot.num); }
 function renderSug() {
+  if (sugAsking) return;
   const s = curSugSlot(); if (!s) { $('#mSug').hidden = true; return; }
   $('#sugH').textContent = 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
   $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
@@ -687,11 +688,30 @@ function renderSug() {
     if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het vak heeft er ' + s.cells.length; m.append(' · ', n); }
     w.append(t, m); li.appendChild(w);
     const use = document.createElement('button'); use.type = 'button'; use.className = 'btn'; use.textContent = 'Invullen'; use.disabled = ro || letters.length !== s.cells.length;
-    use.onclick = () => { s.cells.forEach(([r, c], i) => setFill(r + ',' + c, letters[i])); $('#mSug').hidden = true; cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); };
+    use.onclick = () => { s.cells.forEach(([r, c], i) => setFill(r + ',' + c, letters[i])); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); askClearSug(s, x.text.toUpperCase()); };
     const del = document.createElement('button'); del.type = 'button'; del.className = 'btn ico'; del.innerHTML = ICONS.Verwijder; del.title = 'Verwijder'; del.setAttribute('aria-label', 'Suggestie verwijderen'); del.disabled = ro;
     del.onclick = () => twoTap(del, 'Verwijder', () => saveSug(s, x.id, null));
     li.append(use, del); ul.appendChild(li);
   }
+}
+let sugAsking = false;
+function askClearSug(s, word) { // na invullen: alle suggesties van dit woord opruimen?
+  sugAsking = true;
+  const ul = $('#sugList'); ul.textContent = '';
+  const li = document.createElement('li'); li.className = 'ask';
+  const t = document.createElement('div'); t.textContent = word + ' is ingevuld. Wil je alle suggesties voor dit woord verwijderen?';
+  const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn pri'; yes.textContent = 'Ja, verwijderen';
+  yes.onclick = () => { sugAsking = false; clearSug(s); $('#mSug').hidden = true; };
+  const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'Nee, laten staan';
+  no.onclick = () => { sugAsking = false; $('#mSug').hidden = true; };
+  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px'; row.append(yes, no);
+  li.append(t, row); ul.appendChild(li);
+}
+function clearSug(s) {
+  const k = slotKey(s); if (P.sug) delete P.sug[k];
+  renderGrid(); renderClues(); renderBar();
+  if (P.demo) return;
+  setDoc(fref(P.group, P.id), { sug: { [k]: deleteField() } }, { merge: true }).catch(writeFailed);
 }
 function saveSug(s, id, val) {
   const k = slotKey(s);
@@ -708,7 +728,7 @@ function addSug() {
 }
 $('#bSugAdd').onclick = addSug;
 $('#sugIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addSug(); } };
-$('#bSugClose').onclick = () => { $('#mSug').hidden = true; };
+$('#bSugClose').onclick = () => { sugAsking = false; $('#mSug').hidden = true; };
 $('#bSug').onclick = () => { const s = slotAt(cur.r, cur.c, dir); if (s) openSug(s); };
 
 /* ---------- account ---------- */
