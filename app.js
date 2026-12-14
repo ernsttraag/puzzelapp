@@ -589,7 +589,7 @@ zvp.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; 
 // laptop: Ctrl + scrollen of knijpen op het touchpad
 zvp.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); applyZoom(zoom * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); }, { passive: false });
 addEventListener('resize', () => { if (VIEW === 'puzzle') applyZoom(zoom); });
-function barHeight() { document.documentElement.style.setProperty('--barh', ($('#bar').offsetHeight + 8) + 'px'); }
+function barHeight() { const m = !matchMedia('(min-width:860px)').matches; document.documentElement.style.setProperty('--barh', m ? ($('#bar').offsetHeight + 8) + 'px' : '0px'); }
 const focusKb = keepVisible;
 $('#grid').addEventListener('click', e => {
   if (Date.now() - pinchedAt < 400) return;
