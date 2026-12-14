@@ -159,6 +159,7 @@ const dateTxt = t => new Date(t || Date.now()).toLocaleDateString('nl-NL', { day
 function puzRow(p, from, actions) {
   const li = document.createElement('li'), o = document.createElement('button'), sm = document.createElement('small');
   o.className = 'open'; o.type = 'button'; o.textContent = p.title;
+  if (isComplete(p)) { const ok = document.createElement('span'); ok.className = 'ok'; ok.title = 'Volledig ingevuld'; ok.setAttribute('aria-label', 'Volledig ingevuld'); ok.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>'; o.appendChild(ok); }
   if (from !== 'group') { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = groupName(p.group); sm.appendChild(tag); }
   sm.appendChild(document.createTextNode(dateTxt(p.created) + ' · ' + p.grid.length + '×' + p.grid[0].length)); o.appendChild(sm);
   o.onclick = () => { backTo = from === 'group' ? '#g-' + p.group : '#puzzels'; go(puzzleHash(p)); };
@@ -302,7 +303,7 @@ function watchGroups() {
   }, e => { console.warn(e); groupsReady = true; boot(e.code === 'permission-denied' ? 'De database weigert de toegang (permission-denied). Zijn de regels uit firestore.rules geplakt bij Firestore → Rules en gepubliceerd?' : e.code === 'not-found' || /database|not.?found/i.test(e.message || '') ? 'Er is nog geen Firestore-database gevonden (' + (e.code || '') + '). Maak hem aan via Firestore Database → Create database.' : 'De groepen konden niet geladen worden (' + (e.code || 'onbekend') + ': ' + (e.message || '') + ').'); });
 }
 function watchSpace(code) {
-  if (spaces[code]) return; const sp = spaces[code] = { list: [], ready: false, un: null };
+  if (spaces[code]) return; const sp = spaces[code] = { list: [], ready: false, un: null, fills: {} };
   sp.un = onSnapshot(collection(db, 'groups', code, 'puzzles'), snap => {
     sp.list = snap.docs.map(d => { const c = cleanPuzzle(d.data()); return c && { ...c, id: d.id, group: code, created: +d.data().created || 0 }; }).filter(Boolean);
     sp.ready = true;
@@ -313,6 +314,18 @@ function watchSpace(code) {
     }
     refresh();
   }, () => { sp.ready = true; refresh(); });
+  // invulling van alle puzzels in deze groep, voor het vinkje in de lijsten
+  const unF = onSnapshot(collection(db, 'groups', code, 'fills'), sn => {
+    sp.fills = {}; for (const d of sn.docs) sp.fills[d.id] = d.data().cells || {};
+    if (VIEW === 'list' || VIEW === 'group') refresh();
+  }, () => {});
+  const unP = sp.un; sp.un = () => { unP(); unF(); };
+}
+function isComplete(p) {
+  const sp = spaces[p.group], cells = sp && sp.fills[p.id]; if (!cells) return false;
+  let any = false;
+  for (let r = 0; r < p.grid.length; r++) for (let c = 0; c < p.grid[r].length; c++) if (p.grid[r][c] !== '#') { any = true; if (!cells[r + '_' + c]) return false; }
+  return any;
 }
 function refresh() { if (VIEW === 'home') renderHome(); else if (VIEW === 'list') renderList(); else if (VIEW === 'groups') renderGroups(); else if (VIEW === 'group') renderGroup(); if (waiting) route(); }
 
