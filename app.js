@@ -506,7 +506,8 @@ function renderProg() {
   $('#prog').textContent = f + ' van ' + tot + ' vakjes ingevuld';
   $('#sub').textContent = subtitle();
   $('#bEdit').classList.toggle('on', edit); $('#bEdit').textContent = edit ? 'Klaar met bewerken' : 'Bewerken'; $('#bEdit').disabled = ro && !edit;
-  $('#bClear').disabled = ro;
+  const cb = $('#bClear'); if (!cb.dataset.sure) cb.textContent = edit ? 'Hele puzzel wissen' : 'Woord wissen';
+  cb.disabled = ro || (!edit && !slotAt(cur.r, cur.c, dir));
 }
 function renderAll() { if (VIEW !== 'puzzle') return; renderGrid(); renderClues(); renderBar(); renderPop(); renderProg(); renderWho(); }
 
@@ -582,9 +583,16 @@ function handleKey(e) {
   else if (/^[a-zA-Z]$/.test(k) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); put(k.toUpperCase()); focusKb(); }
 }
 $('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s = slots[0]; if (!slotAt(cur.r, cur.c, dir) && s) { cur = { r: s.r, c: s.c }; dir = s.dir; } } else setKbd(false); renderAll(); };
+// Woord wissen: alleen de letters van het geselecteerde woord. In Bewerken: de hele puzzel (met bevestiging).
 $('#bClear').onclick = async function () {
-  if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Tik nogmaals'; setTimeout(() => { delete this.dataset.sure; this.textContent = 'Invulling wissen'; }, 3000); return; }
-  delete this.dataset.sure; this.textContent = 'Invulling wissen';
+  if (ro) return;
+  if (!edit) {
+    const sl = slotAt(cur.r, cur.c, dir); if (!sl) return;
+    for (const [r, c] of sl.cells) if (fill(r, c)) setFill(r + ',' + c, '');
+    cur = { r: sl.r, c: sl.c }; renderAll(); sendPresence(); return;
+  }
+  if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Alles wordt gewist'; setTimeout(() => { delete this.dataset.sure; renderProg(); }, 3000); return; }
+  delete this.dataset.sure;
   P.fills = {}; if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: {} }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: {} }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
   renderAll();
 };
