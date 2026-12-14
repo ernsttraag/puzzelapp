@@ -586,6 +586,17 @@ const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].c
 zvp.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = { d: tdist(e.touches), z: zoom }; }, { passive: true });
 zvp.addEventListener('touchmove', e => { if (pinch && e.touches.length === 2) { e.preventDefault(); const t = e.touches; applyZoom(pinch.z * tdist(t) / pinch.d, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2); pinchedAt = Date.now(); } }, { passive: false });
 zvp.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
+// laptop: ingezoomd rooster verschuiven door te slepen met de muis
+let drag = null;
+zvp.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' || e.button !== 0 || zoom <= 1) return; drag = { x: e.clientX, y: e.clientY, l: zvp.scrollLeft, t: zvp.scrollTop, moved: false, id: e.pointerId }; });
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+  if (!drag.moved) { drag.moved = true; zvp.classList.add('dragging'); }
+  zvp.scrollLeft = drag.l - dx; zvp.scrollTop = drag.t - dy; e.preventDefault();
+});
+addEventListener('pointerup', e => { if (!drag) return; if (drag.moved) pinchedAt = Date.now(); drag = null; zvp.classList.remove('dragging'); });
 // laptop: Ctrl + scrollen of knijpen op het touchpad
 zvp.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); applyZoom(zoom * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); }, { passive: false });
 addEventListener('resize', () => { if (VIEW === 'puzzle') applyZoom(zoom); });
