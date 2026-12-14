@@ -96,6 +96,13 @@ main{order:1;padding:14px 16px 24px}
 .sugl li{flex-wrap:nowrap}.sugl li div{flex:1}.sugl li b{display:block;font:700 20px/1.2 Archivo,sans-serif;letter-spacing:.06em}.sugl li small{color:var(--mute);font-size:13px}.sugl .warn{color:var(--bad)}.sugl li.empty{color:var(--mute);font-size:15px}
 .bar.edit{background:var(--hi);color:#111;font-size:15px}.bar.edit #bType{display:none}
 .wrap{position:relative;max-width:min(100%,80dvh);margin:0 auto;container-type:inline-size}
+.zoomvp{margin:0 auto;touch-action:pan-x pan-y}
+.zoomvp.zoomed{overflow:auto;max-height:max(260px,calc(100dvh - 210px - var(--kbh,0px)));border:2px solid var(--line);border-radius:6px;overscroll-behavior:contain}
+.zoomvp.zoomed .wrap{max-width:none;margin:0}
+.zoombar{display:flex;justify-content:flex-end;align-items:center;gap:6px;max-width:min(100%,80dvh);margin:0 auto 8px;font-size:14px;color:var(--mute)}
+.zoombar span{min-width:3.4em;text-align:center}
+.zb{min-height:36px;min-width:40px;padding:0 10px;font-size:20px;line-height:1}.zb.fit{font-size:14px}
+.bar{position:sticky;top:0;z-index:8}
 .grid{display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));border:3px solid #111;background:#555;gap:1px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .cell{position:relative;aspect-ratio:1;background:#fff;color:#111;display:grid;place-items:center;font:700 calc(58cqw / var(--c)) / 1 Archivo,sans-serif;text-transform:uppercase;cursor:pointer}
 .cell.k{background:#111}
@@ -114,7 +121,7 @@ main{order:1;padding:14px 16px 24px}
 .kbd button{flex:1 1 0;max-width:56px;min-height:50px;border:0;border-radius:6px;background:light-dark(#fff,#4a4f58);color:var(--ink);font:700 20px Archivo,sans-serif;touch-action:manipulation;box-shadow:0 1px 0 rgb(0 0 0 / .3);padding:0}
 .kbd button:active{background:var(--hi);color:#111}
 .kbd button.w{flex-grow:1.5;max-width:80px;font-size:22px}
-body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:calc(100dvh - 80px - var(--kbh))}}html{scroll-padding-bottom:var(--kbh,0px)}
+body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:calc(100dvh - 80px - var(--kbh))}}html{scroll-padding-bottom:var(--kbh,0px);scroll-padding-top:var(--barh,0px)}
 
 .modal{position:fixed;inset:0;z-index:20;background:rgb(0 0 0 / .6);display:grid;place-items:center;padding:16px}
 .sheet{background:var(--bg);color:var(--ink);border-radius:12px;width:min(100%,560px);max-height:calc(100dvh - 32px);overflow:auto;padding:20px}
@@ -173,9 +180,12 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
   <main>
     <div class="ro" id="ro" hidden></div>
     <div class="bar" id="bar"><div id="barTxt"></div><div class="barbtns"><button class="btn pri" id="bType" type="button">Invullen</button><button class="btn" id="bSug" type="button" hidden>Suggestie</button></div></div>
+    <div class="zoombar" id="zbar"><button class="btn zb" id="bZoomOut" type="button" aria-label="Uitzoomen">−</button><span id="zLbl">100%</span><button class="btn zb" id="bZoomIn" type="button" aria-label="Inzoomen">+</button><button class="btn zb fit" id="bZoomFit" type="button" hidden>Passend</button></div>
+    <div class="zoomvp" id="zvp">
     <div class="wrap" id="wrap">
       <div class="grid" id="grid" role="grid" aria-label="Puzzelrooster"></div>
       <div class="pop" id="pop" hidden></div>
+    </div>
     </div>
     <div class="who" id="who" hidden></div>
     <div class="foot"><span id="prog"></span><button class="btn" id="bClear" type="button">Woord wissen</button></div>

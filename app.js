@@ -135,7 +135,7 @@ function show(v, arg) {
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
-  if (v === 'puzzle') { back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Cryptogram'; renderAll(); }
+  if (v === 'puzzle') { requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Cryptogram'; renderAll(); }
   if (v !== 'puzzle') { setKbd(false); $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
@@ -462,7 +462,7 @@ function renderClues() {
         if (s.cells.every(([r, c]) => fill(r, c))) li.classList.add('done');
         if (act === s) li.classList.add('cur');
         const n = sugList(s).length; if (n) { const t = document.createElement('button'); t.type = 'button'; t.className = 'sgc'; t.textContent = n + (n === 1 ? ' suggestie' : ' suggesties'); t.onclick = e => { e.stopPropagation(); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); openSug(s); }; li.appendChild(t); }
-        li.onclick = () => { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; renderAll(); sendPresence(); if (typing()) focusKb(); };
+        li.onclick = () => { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; renderAll(); sendPresence(); goToWord(); };
       }
       if (bad(s)) { const w = document.createElement('small'); w.textContent = 'Rooster heeft hier ' + s.cells.length + ' vakjes, omschrijving vraagt ' + enumLen(clueOf(s)); li.appendChild(w); }
       ul.appendChild(li);
@@ -489,7 +489,7 @@ function renderBar() {
   const s = slotAt(cur.r, cur.c, dir);
   if (!s) bt.textContent = 'Tik op een vakje om te beginnen.';
   else { const b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal'); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
-  $('#bType').disabled = ro;
+  $('#bType').disabled = ro; requestAnimationFrame(barHeight);
   const sb = $('#bSug'); sb.hidden = !s; if (s) { const n = sugList(s).length; sb.textContent = n ? 'Suggesties (' + n + ')' : 'Suggestie'; sb.classList.toggle('has', !!n); }
 }
 function renderPop() {
@@ -551,8 +551,48 @@ function setKbd(on) {
   typeBtn();
 }
 function keepVisible() { if (!kbdOpen) return; requestAnimationFrame(() => { const el = $('#grid .cell.a'); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); }
+/* ---------- zoomen op het rooster (los van de pagina) ---------- */
+const ZMIN = 1, ZMAX = 4;
+let zoom = Math.min(ZMAX, Math.max(ZMIN, +local.zoom || 1));
+const zvp = $('#zvp'), wrapEl = $('#wrap');
+function baseWidth() { const main = zvp.parentElement, cs = getComputedStyle(main); const avail = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); return { avail, base: Math.min(avail, innerHeight * 0.8) }; }
+function applyZoom(z, cx, cy) {
+  z = Math.min(ZMAX, Math.max(ZMIN, z));
+  const { avail, base } = baseWidth(), old = zoom, r = zvp.getBoundingClientRect();
+  const ox = cx == null ? r.width / 2 : cx - r.left, oy = cy == null ? r.height / 2 : cy - r.top;
+  const px = zvp.scrollLeft + ox, py = zvp.scrollTop + oy;
+  zoom = z;
+  if (z <= 1.001) { zoom = 1; zvp.classList.remove('zoomed'); zvp.style.width = ''; wrapEl.style.width = ''; }
+  else { zvp.classList.add('zoomed'); wrapEl.style.width = Math.round(base * z) + 'px'; zvp.style.width = Math.round(Math.min(avail, base * z)) + 'px'; const k = zoom / old; zvp.scrollLeft = px * k - ox; zvp.scrollTop = py * k - oy; }
+  $('#zLbl').textContent = Math.round(zoom * 100) + '%'; $('#bZoomOut').disabled = zoom <= 1; $('#bZoomIn').disabled = zoom >= ZMAX; $('#bZoomFit').hidden = zoom <= 1;
+  local.zoom = zoom; store.set(local); renderPop();
+}
+function centerCell(smooth) {
+  const el = $('#grid .cell.a'); if (!el || zoom <= 1) return;
+  zvp.scrollTo({ left: el.offsetLeft - zvp.clientWidth / 2 + el.offsetWidth / 2, top: el.offsetTop - zvp.clientHeight / 2 + el.offsetHeight / 2, behavior: smooth ? 'smooth' : 'auto' });
+}
+function goToWord() { // na een tik op een omschrijving: naar het woord in het rooster
+  requestAnimationFrame(() => {
+    if (!matchMedia('(min-width:860px)').matches) { const top = zvp.getBoundingClientRect().top + scrollY - $('#bar').offsetHeight - 70; if (zvp.getBoundingClientRect().top < $('#bar').offsetHeight || zvp.getBoundingClientRect().top > innerHeight * 0.5) scrollTo({ top: Math.max(0, top), behavior: 'smooth' }); }
+    centerCell(true); if (kbdOpen) keepVisible();
+  });
+}
+$('#bZoomIn').onclick = () => { applyZoom(zoom + 0.5); centerCell(); };
+$('#bZoomOut').onclick = () => { applyZoom(zoom - 0.5); centerCell(); };
+$('#bZoomFit').onclick = () => applyZoom(1);
+// knijpen met twee vingers op het rooster
+let pinch = null, pinchedAt = 0;
+const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+zvp.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = { d: tdist(e.touches), z: zoom }; }, { passive: true });
+zvp.addEventListener('touchmove', e => { if (pinch && e.touches.length === 2) { e.preventDefault(); const t = e.touches; applyZoom(pinch.z * tdist(t) / pinch.d, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2); pinchedAt = Date.now(); } }, { passive: false });
+zvp.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
+// laptop: Ctrl + scrollen of knijpen op het touchpad
+zvp.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); applyZoom(zoom * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); }, { passive: false });
+addEventListener('resize', () => { if (VIEW === 'puzzle') applyZoom(zoom); });
+function barHeight() { document.documentElement.style.setProperty('--barh', ($('#bar').offsetHeight + 8) + 'px'); }
 const focusKb = keepVisible;
 $('#grid').addEventListener('click', e => {
+  if (Date.now() - pinchedAt < 400) return;
   const el = e.target.closest('.cell'); if (!el) return;
   const r = +el.dataset.r, c = +el.dataset.c;
   if (edit) {
