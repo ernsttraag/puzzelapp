@@ -5,6 +5,7 @@ const $ = s => document.querySelector(s);
 const LS = 'puzzelapp.v1';
 const store = { get() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }, set(v) { try { localStorage.setItem(LS, JSON.stringify(v)); } catch (e) {} } };
 const local = Object.assign({ name: '', cur: null }, store.get());
+if (local.nameSet === undefined) { local.nameSet = !!local.name && local.name !== 'Puzzelaar'; store.set(local); } // oudere versies kenden dit veld niet
 const COLORS = ['#e53935', '#8e24aa', '#1e88e5', '#00897b', '#f4511e', '#6d4c41', '#3949ab', '#c0ca33'];
 
 const DEMO_GRID = ["....#....", ".#.#.#.#.", ".........", ".#.#.#.#.", "....#....", ".#.#.#.#.", ".........", ".#.#.#.#.", "....#...."];
@@ -115,7 +116,7 @@ function paintOthers() {
 function renderWho() {
   const box = $('#who'); if (!others.length || VIEW !== 'puzzle') { box.hidden = true; return; }
   box.textContent = ''; const lab = document.createElement('b'); lab.textContent = 'Puzzelt mee:'; box.appendChild(lab);
-  for (const p of others) { const s = document.createElement('span'); s.style.setProperty('--pc', colorOf(p.id)); s.textContent = String(p.name || 'Iemand').slice(0, 30); box.appendChild(s); }
+  for (const p of others) { const s = document.createElement('span'); s.style.setProperty('--pc', colorOf(p.id)); const g = P && groups.find(x => x.code === P.group); s.textContent = String((g && g.names && g.names[p.id]) || p.name || 'Iemand').slice(0, 30); box.appendChild(s); }
   box.hidden = false;
 }
 
@@ -277,6 +278,7 @@ async function leaveGroup(code) {
   go('#groepen');
 }
 async function syncMyName() { // naam in al je groepen bijwerken
+  if (!local.nameSet) return;
   for (const g of groups) if (g.names && g.names[uid] !== local.name) {
     try { await updateDoc(gref(g.code), { members: g.members, names: { ...g.names, [uid]: local.name } }); } catch (e) {}
   }
@@ -299,6 +301,10 @@ function resetUser() {
 function watchGroups() {
   unGroups = onSnapshot(query(collection(db, 'groups'), where('members', 'array-contains', uid)), sn => {
     groups = sn.docs.map(d => { const x = d.data(); return { code: d.id, name: String(x.name || 'Groep').slice(0, 60), members: Array.isArray(x.members) ? x.members : [], names: x.names || {} }; }).sort((a, b) => a.name.localeCompare(b.name));
+    if (!local.nameSet) { // naam die je op een ander apparaat koos, overnemen
+      const n = groups.map(g => g.names && g.names[uid]).find(x => typeof x === 'string' && x && x !== 'Puzzelaar' && x !== local.name);
+      if (n) { local.name = n.slice(0, 30); store.set(local); if (VIEW === 'home') renderAccount(); }
+    } else syncMyName();
     for (const g of groups) watchSpace(g.code);
     for (const k of Object.keys(spaces)) if (!groups.some(g => g.code === k)) { spaces[k].un(); delete spaces[k]; }
     groupsReady = true; refresh();
@@ -697,14 +703,14 @@ let carryGroups = null;
 async function leaveGroupQuiet(code) {
   try { const s = await getDoc(gref(code)); const d = s.data(); const names = { ...(d.names || {}) }; delete names[uid]; await updateDoc(gref(code), { members: d.members.filter(m => m !== uid), names }); } catch (e) {}
 }
-$('#bGoogle').onclick = async () => { const b = $('#bGoogle'); b.disabled = true; if (await googleLogin($('#loginErr'))) { const n = $('#nameIn').value.trim(); if (n) { local.name = n.slice(0, 30); store.set(local); } if (!local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); } const h = pendingHash || '#menu'; pendingHash = null; go(h); } b.disabled = false; };
+$('#bGoogle').onclick = async () => { const b = $('#bGoogle'); b.disabled = true; if (await googleLogin($('#loginErr'))) { const n = $('#nameIn').value.trim(); if (n) { local.name = n.slice(0, 30); local.nameSet = true; store.set(local); } if (!local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); } const h = pendingHash || '#menu'; pendingHash = null; go(h); } b.disabled = false; };
 $('#bLink').onclick = async () => { const b = $('#bLink'); b.disabled = true; await googleLogin($('#acctErr')); b.disabled = false; renderAccount(); };
-$('#bLogout').onclick = () => twoTap($('#bLogout'), 'Uitloggen', async () => { local.name = ''; local.cur = null; store.set(local); await signOut(auth); go('#menu'); });
+$('#bLogout').onclick = () => twoTap($('#bLogout'), 'Uitloggen', async () => { local.name = ''; local.nameSet = false; local.cur = null; store.set(local); await signOut(auth); go('#menu'); });
 
 /* ---------- naam ---------- */
 $('#bName').onclick = async () => {
   const v = $('#nameIn').value.trim().slice(0, 30); if (!v) return;
-  local.name = v; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
+  local.name = v; local.nameSet = true; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
 };
 $('#nameIn').onkeydown = e => { if (e.key === 'Enter') $('#bName').click(); };
 
