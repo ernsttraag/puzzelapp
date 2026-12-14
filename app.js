@@ -433,6 +433,7 @@ function renderGrid() {
     const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
     if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
     if (sg.has(k)) cl += ' sg';
+    if (!b && fill(r, c).length > 1) cl += ' ij';
     h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + esc(fill(r, c))) + '</div>';
   }
   el.innerHTML = h; paintOthers();
@@ -521,7 +522,7 @@ function renderAll() { if (VIEW !== 'puzzle') return; renderGrid(); renderClues(
 /* eigen toetsenbord: het toetsenbord van de telefoon komt niet tevoorschijn */
 let kbdOpen = false;
 const typing = () => kbdOpen;
-const KBD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', '↔ZXCVBNM⌫'];
+const KBD_ROWS = [[...'QWERTYUIOP'], [...'ASDFGHJKL', 'IJ'], ['↔', ...'ZXCVBNM', '⌫']];
 (function buildKbd() {
   const box = $('#kbd');
   for (const row of KBD_ROWS) {
@@ -530,6 +531,7 @@ const KBD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', '↔ZXCVBNM⌫'];
       const b = document.createElement('button'); b.type = 'button'; b.dataset.k = ch; b.textContent = ch;
       if (ch === '↔') { b.className = 'w'; b.setAttribute('aria-label', 'Richting wisselen'); }
       if (ch === '⌫') { b.className = 'w'; b.setAttribute('aria-label', 'Wissen'); }
+      if (ch === 'IJ') { b.className = 'ij'; b.setAttribute('aria-label', 'IJ in één vakje'); }
       r.appendChild(b);
     }
     box.appendChild(r);
@@ -637,6 +639,7 @@ function handleKey(e) {
   else if (k === 'ArrowUp') { e.preventDefault(); move(-1, 0); } else if (k === 'ArrowDown') { e.preventDefault(); move(1, 0); }
   else if (k === 'Tab') { e.preventDefault(); nextSlot(e.shiftKey ? -1 : 1); renderAll(); sendPresence(); }
   else if (k === 'Enter' || k === ' ') { e.preventDefault(); const o = dir === 'a' ? 'd' : 'a'; if (slotAt(cur.r, cur.c, o)) { dir = o; renderAll(); sendPresence(); } }
+  else if (((k === 'Y' || k === 'y') && e.shiftKey || k === 'Ĳ' || k === 'ĳ') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); put('IJ'); focusKb(); }
   else if (/^[a-zA-Z]$/.test(k) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); put(k.toUpperCase()); focusKb(); }
 }
 $('#bEdit').onclick = () => { edit = !edit; popFor = null; if (!edit) { const s = slots[0]; if (!slotAt(cur.r, cur.c, dir) && s) { cur = { r: s.r, c: s.c }; dir = s.dir; } } else setKbd(false); renderAll(); };
@@ -672,6 +675,12 @@ function sugList(s) { return Object.entries((P && P.sug && P.sug[slotKey(s)]) ||
 let sugSlot = null;
 function openSug(s) { sugAsking = false; sugSlot = { dir: s.dir, num: s.num }; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
 function curSugSlot() { return sugSlot && slots.find(x => x.dir === sugSlot.dir && x.num === sugSlot.num); }
+function sugUnits(text, n) { // letters per vakje; IJ telt als één vakje als het woord dan past
+  const plain = [...String(text).toUpperCase().replace(/Ĳ/g, 'IJ').replace(/[^A-Z]/g, '')];
+  if (plain.length === n) return plain;
+  const merged = (plain.join('').match(/IJ|[A-Z]/g) || []);
+  return merged.length === n ? merged : (merged.length < plain.length && Math.abs(merged.length - n) < Math.abs(plain.length - n) ? merged : plain);
+}
 function renderSug() {
   if (sugAsking) return;
   const s = curSugSlot(); if (!s) { $('#mSug').hidden = true; return; }
@@ -684,8 +693,8 @@ function renderSug() {
   for (const x of list) {
     const li = document.createElement('li'), w = document.createElement('div'), t = document.createElement('b'), m = document.createElement('small');
     t.textContent = x.text.toUpperCase(); m.textContent = x.name + ' · ' + new Date(x.t).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    const letters = x.text.toUpperCase().replace(/[^A-Z]/g, '');
-    if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het vak heeft er ' + s.cells.length; m.append(' · ', n); }
+    const letters = sugUnits(x.text, s.cells.length);
+    if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het woord heeft ' + s.cells.length + ' vakjes'; m.append(' · ', n); }
     w.append(t, m); li.appendChild(w);
     const use = document.createElement('button'); use.type = 'button'; use.className = 'btn'; use.textContent = 'Invullen'; use.disabled = ro || letters.length !== s.cells.length;
     use.onclick = () => { s.cells.forEach(([r, c], i) => setFill(r + ',' + c, letters[i])); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); askClearSug(s, x.text.toUpperCase()); };
