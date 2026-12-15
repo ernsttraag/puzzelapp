@@ -51,7 +51,7 @@ function cleanPuzzle(d) {
   const grid = Array.isArray(d.grid) ? d.grid.map(String).filter(x => /^[#.]+$/.test(x)) : [];
   if (!grid.length) return null; const C = Math.max(...grid.map(x => x.length));
   const cl = { a: {}, d: {} }; for (const k of ['a', 'd']) for (const [n, t] of Object.entries((d.cl && d.cl[k]) || {})) cl[k][String(n)] = String(t);
-  return { title: String(d.title || 'Cryptogram').slice(0, 100), grid: grid.map(x => x.padEnd(C, '#')), cl };
+  return { title: String(d.title || 'Puzzel').slice(0, 100), grid: grid.map(x => x.padEnd(C, '#')), cl };
 }
 
 /* ---------- opslag ---------- */
@@ -447,7 +447,7 @@ function renderClues() {
   if (edit && !P.demo) {
     const h = document.createElement('h2'); h.textContent = 'Naam van de puzzel'; box.appendChild(h);
     const i = document.createElement('input'); i.className = 'txt'; i.maxLength = 100; i.value = P.title;
-    i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Cryptogram'; $('#title').textContent = P.title; metaChanged(); };
+    i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Puzzel'; $('#title').textContent = P.title; metaChanged(); };
     box.appendChild(i);
   }
   for (const [d, name] of [['a', 'Horizontaal'], ['d', 'Verticaal']]) {

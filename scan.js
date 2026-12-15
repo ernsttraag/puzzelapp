@@ -128,7 +128,7 @@ async function pickBox(img, title, hint) {
 }
 
 /* ---------- opdrachten voor Claude ---------- */
-const CLUE_PROMPT = `These images show the clues of a Dutch crossword ("cryptogram"), with sections HORIZONTAAL (across) and VERTICAAL (down). The clues may be spread over several images or columns.
+const CLUE_PROMPT = `These images show the clues of a Dutch crossword puzzle (for example a cryptogram or a regular crossword), with sections HORIZONTAAL (across) and VERTICAAL (down). The clues may be spread over several images or columns.
 Transcribe EVERY clue, verbatim, in the original language, including the enumeration in parentheses like (4,9,11). A clue often wraps over several printed lines: join them into one line.
 Output format, one clue per line, nothing else:
 TITLE|<puzzle title if printed, else empty>
@@ -137,7 +137,7 @@ V|<number>|<clue text>
 Use H for horizontaal and V for verticaal. Do not solve, translate or comment.`;
 function gridPrompt(cl) {
   const list = d => Object.entries(cl[d]).map(([n, t]) => { const L = A.enumLen(t); return n + (L ? '(' + L + ')' : ''); }).join(', ');
-  return `This image shows the grid of a Dutch crossword ("cryptogram"). The outline may be irregular (e.g. an oval or a shape): every position outside the outline counts as black.
+  return `This image shows the grid of a Dutch crossword puzzle (for example a cryptogram or a regular crossword). The outline may be irregular (e.g. an oval or a shape): every position outside the outline counts as black.
 Small printed numbers mark the start cells. Numbering is standard: reading left-to-right, top-to-bottom, every white cell that starts an across word or a down word gets the next number.
 
 To help you check your work, these are the clue numbers with their answer lengths:
@@ -176,7 +176,7 @@ ${problems.slice(0, 50).map(p => '- ' + p).join('\n')}
 Problems early in the grid shift all later numbers, so fix the first ones first. Usually a black cell was missed or added, a row was shifted, or the row/column count is off. Look at the image again carefully and output the complete corrected grid in the same format.`;
 }
 function missPrompt(list) {
-  return `These images show the clues of a Dutch crossword ("cryptogram"), with sections HORIZONTAAL (H, across) and VERTICAAL (V, down).
+  return `These images show the clues of a Dutch crossword puzzle (for example a cryptogram or a regular crossword), with sections HORIZONTAAL (H, across) and VERTICAAL (V, down).
 Transcribe ONLY these clues, verbatim, including the enumeration in parentheses: ${list.join(', ')}.
 A clue can wrap over several printed lines: join them. Skip numbers that do not exist in the image.
 Output one line per clue, nothing else:
@@ -306,7 +306,7 @@ function saveScan(dest, st) { try { localStorage.setItem(SCAN_KEY, JSON.stringif
 function loadScan() { try { const x = JSON.parse(localStorage.getItem(SCAN_KEY)); if (x && x.C && Date.now() - x.t < 7 * 864e5) return x; } catch (e) {} return null; }
 function clearScan() { try { localStorage.removeItem(SCAN_KEY); } catch (e) {} }
 function makePuzzle(C, grid, st) {
-  return { title: (st.name || C.title || ('Cryptogram ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100), grid, cl: C.cl };
+  return { title: (st.name || C.title || ('Puzzel ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100), grid, cl: C.cl };
 }
 export function offerResume() {
   const x = loadScan(); if (!x || scanBusy) return;
