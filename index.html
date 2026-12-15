@@ -200,7 +200,7 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
   <div class="tiles">
     <button class="tile" type="button" id="tPuz"><b>Mijn puzzels</b><span>Alle puzzels uit je groepen</span><em id="nPuz">–</em></button>
     <button class="tile" type="button" id="tGrp"><b>Mijn groepen</b><span>Groepen, leden en uitnodigingen</span><em id="nGrp">–</em></button>
-    <button class="tile pri" type="button" id="tAdd"><b>Puzzel toevoegen</b><span>Plak een puzzelcode uit de Claude-app</span></button>
+    <button class="tile pri" type="button" id="tAdd"><b>Puzzel toevoegen</b><span>Scan een puzzel met je camera</span></button>
   </div>
   <button class="btn resume" type="button" id="bResume" hidden></button>
   <div class="invite acct"><p id="acctTxt"></p><p class="note" id="acctErr"></p><div class="row"><button class="btn pri gbtn" id="bLink" type="button" hidden>Google-account koppelen</button><button class="btn" id="bLinkMail" type="button" hidden>E-mailadres koppelen</button><button class="btn" type="button" id="bRename">Naam wijzigen</button><button class="btn" type="button" id="bLogout" hidden>Uitloggen</button></div></div>
@@ -280,15 +280,12 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
     <h2>Puzzel toevoegen</h2>
     <button class="btn pri" id="bScanStart" type="button">Foto's scannen</button>
     <p class="note" id="scanNote">Maak een foto van het rooster en de omschrijvingen; Claude zet ze om in een invulbare puzzel.</p>
-    <h3 class="sub3">Of plak een code uit de Claude-app</h3>
-    <textarea class="txt" id="addCode" placeholder="PUZZEL1:…" spellcheck="false"></textarea>
-    <label class="note" style="display:grid;gap:4px">Naam van de puzzel <input class="txt" id="addName" maxlength="100" placeholder="Bijv. Crypto zaterdag 13 december"></label>
-    <p class="note" id="addInfo"></p>
-    <div id="addGroups" class="row"></div>
-    <details><summary>Of: leeg rooster maken</summary>
+    <details class="emptyg"><summary>Of: leeg rooster maken</summary>
       <div class="sz"><label>Rijen <input class="txt" id="nR" type="number" min="3" max="40" value="13"></label><label>Kolommen <input class="txt" id="nC" type="number" min="3" max="40" value="13"></label></div>
-      <p class="note">Kies daarna hierboven de groep; het rooster en de omschrijvingen vul je zelf in via Bewerken.</p>
-      <button class="btn" id="bUseEmpty" type="button">Leeg rooster gebruiken</button>
+      <label class="note" style="display:grid;gap:4px">Naam van de puzzel <input class="txt" id="addName" maxlength="100" placeholder="Bijv. Puzzel zaterdag"></label>
+      <p class="note">Het rooster en de omschrijvingen vul je daarna zelf in via Bewerken.</p>
+      <p class="note" id="addInfo"></p>
+      <div id="addGroups" class="row"></div>
     </details>
     <div class="row"><button class="btn" id="bAddClose" type="button">Sluiten</button></div>
   </div>
