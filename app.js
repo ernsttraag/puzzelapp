@@ -218,7 +218,9 @@ function renderGroup() {
   setHead(g.name, 'Groep');
   const sp = spaces[code];
   const top = document.createElement('div'); top.className = 'row'; top.style.marginTop = '0';
-  const ns = document.createElement('button'); ns.type = 'button'; ns.className = 'btn pri'; ns.textContent = 'Puzzel toevoegen aan deze groep'; ns.onclick = () => openAdd(code); top.appendChild(ns); box.appendChild(top);
+  const ns = document.createElement('button'); ns.type = 'button'; ns.className = 'btn pri'; ns.textContent = 'Puzzel toevoegen aan deze groep'; ns.onclick = () => openAdd(code); top.appendChild(ns);
+  if (g.by === uid) { const rn = document.createElement('button'); rn.type = 'button'; rn.className = 'btn'; rn.textContent = 'Naam wijzigen'; rn.onclick = () => renameGroupForm(g, top); top.appendChild(rn); }
+  box.appendChild(top);
   const info = document.createElement('p'); info.className = 'note';
   const names = g.members.map(m => (g.names && g.names[m]) || 'Iemand');
   info.textContent = g.members.length + ' ' + (g.members.length === 1 ? 'lid' : 'leden') + ': ' + names.join(', ') + '.';
@@ -240,6 +242,21 @@ function renderGroup() {
   cl.onclick = () => copy(cl, location.origin + location.pathname + '#g-' + code, 'Kopieer link');
   const lv = document.createElement('button'); lv.type = 'button'; lv.className = 'btn'; lv.textContent = 'Groep verlaten'; lv.onclick = () => twoTap(lv, 'Groep verlaten', () => leaveGroup(code));
   row.append(cp, cl, lv); inv.append(t, c, row); box.appendChild(inv);
+}
+function renameGroupForm(g, top) {
+  const f = document.createElement('div'); f.className = 'form'; f.style.marginTop = '12px';
+  const l = document.createElement('label'); l.textContent = 'Nieuwe naam van de groep'; const i = document.createElement('input'); i.className = 'txt'; i.maxLength = 60; i.value = g.name; l.appendChild(i);
+  const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn pri'; ok.textContent = 'Opslaan';
+  const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'Annuleren'; no.onclick = () => renderGroup();
+  const msg = document.createElement('p'); msg.className = 'note'; msg.style.flexBasis = '100%';
+  const run = async () => {
+    const v = i.value.trim().slice(0, 60); if (!v || v === g.name) { renderGroup(); return; }
+    ok.disabled = true;
+    try { await updateDoc(gref(g.code), { name: v }); g.name = v; renderGroup(); }
+    catch (e) { console.warn(e); msg.textContent = 'Naam wijzigen lukte niet.'; ok.disabled = false; }
+  };
+  ok.onclick = run; i.onkeydown = e => { if (e.key === 'Enter') run(); if (e.key === 'Escape') renderGroup(); };
+  f.append(l, ok, no, msg); top.after(f); top.hidden = true; i.focus(); i.select();
 }
 async function copy(btn, text, label) { try { await navigator.clipboard.writeText(text); btn.textContent = 'Gekopieerd'; } catch (e) { btn.textContent = 'Kopiëren lukte niet'; } setTimeout(() => btn.textContent = label, 2500); }
 function form(box, label, ph, ok, f) {
@@ -302,7 +319,7 @@ function resetUser() {
 }
 function watchGroups() {
   unGroups = onSnapshot(query(collection(db, 'groups'), where('members', 'array-contains', uid)), sn => {
-    groups = sn.docs.map(d => { const x = d.data(); return { code: d.id, name: String(x.name || 'Groep').slice(0, 60), members: Array.isArray(x.members) ? x.members : [], names: x.names || {} }; }).sort((a, b) => a.name.localeCompare(b.name));
+    groups = sn.docs.map(d => { const x = d.data(); return { code: d.id, name: String(x.name || 'Groep').slice(0, 60), members: Array.isArray(x.members) ? x.members : [], names: x.names || {}, by: x.by || '' }; }).sort((a, b) => a.name.localeCompare(b.name));
     if (!local.nameSet) { // naam die je op een ander apparaat koos, overnemen
       const n = groups.map(g => g.names && g.names[uid]).find(x => typeof x === 'string' && x && x !== 'Puzzelaar' && x !== local.name);
       if (n) { local.name = n.slice(0, 30); store.set(local); if (VIEW === 'home') renderAccount(); }
