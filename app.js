@@ -133,7 +133,7 @@ function show(v, arg) {
   $('#bEdit').hidden = v !== 'puzzle';
   const back = $('#bBack'); back.hidden = ['home', 'boot', 'name'].includes(v);
   if (v === 'home') { setHead('Puzzelapp', 'Samen puzzelen'); renderHome(); backTo = '#menu'; }
-  if (v === 'name') { const first = !local.name; setHead('Puzzelapp', first ? 'Welkom' : 'Naam wijzigen'); $('#nameIn').value = local.name || ''; $('#loginBox').hidden = !first || !isAnon(); $('#nameH').textContent = first ? 'Welkom bij de Puzzelapp' : 'Hoe heet je?'; $('#nameP').textContent = first ? 'Log in met Google of je e-mailadres om op al je apparaten verder te puzzelen, of begin zonder account.' : 'Je medespelers zien deze naam als je samen puzzelt.'; $('#bName').textContent = first && isAnon() ? 'Verder zonder account' : 'Opslaan'; $('#bName').className = first && isAnon() ? 'btn' : 'btn pri'; }
+  if (v === 'name') { const first = !local.name; setHead('Puzzelapp', first ? 'Welkom' : 'Naam wijzigen'); $('#nameIn').value = local.name || ''; $('#loginBox').hidden = !first || !isAnon(); $('#nameH').textContent = first ? 'Welkom bij de Puzzelapp' : 'Hoe heet je?'; $('#nameP').textContent = first ? 'Log in met Google of je e-mailadres om op al je apparaten verder te puzzelen, of begin zonder account.' : 'Je medespelers zien deze naam als je samen puzzelt.'; $('#bName').textContent = 'Opslaan'; $('#bName').className = 'btn pri'; $('#nameForm').hidden = first && isAnon(); }
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
@@ -857,6 +857,13 @@ $('#bName').onclick = async () => {
   local.name = v; local.nameSet = true; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
 };
 $('#nameIn').onkeydown = e => { if (e.key === 'Enter') $('#bName').click(); };
+$('#bGuest').onclick = () => { $('#mGuest').hidden = false; $('#guestIn').value = ''; setTimeout(() => $('#guestIn').focus(), 50); };
+$('#bGuestClose').onclick = () => { $('#mGuest').hidden = true; };
+$('#bGuestGo').onclick = () => {
+  const v = $('#guestIn').value.trim().slice(0, 30); if (!v) { $('#guestIn').focus(); return; }
+  $('#mGuest').hidden = true; local.name = v; local.nameSet = true; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
+};
+$('#guestIn').onkeydown = e => { if (e.key === 'Enter') $('#bGuestGo').click(); };
 
 /* ---------- navigatie ---------- */
 let waiting = false, pendingHash = null;

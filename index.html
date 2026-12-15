@@ -185,11 +185,10 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
 
 <section class="view" id="vName" hidden>
   <div class="hero"><div><h2 id="nameH">Welkom bij de Puzzelapp</h2><p id="nameP">Log in met Google of je e-mailadres om op al je apparaten verder te puzzelen, of begin zonder account.</p></div></div>
-  <div id="loginBox"><div class="lrow"><button class="btn pri gbtn" id="bGoogle" type="button"><svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.5z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.4 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3C3.7 21.1 7.6 23.5 12 23.5z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 6.8l3.8 3C6.5 7 9 5 12 5z"/></svg>Inloggen met Google</button><button class="btn gbtn" id="bMail" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" style="background:none;padding:0"><path fill="none" stroke="currentColor" stroke-width="2" d="M3 5.5h18v13H3z M3.5 6l8.5 7 8.5-7"/></svg>Inloggen met e-mail</button></div>
+  <div id="loginBox"><div class="lrow"><button class="btn pri gbtn" id="bGoogle" type="button"><svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.5z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.4 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3C3.7 21.1 7.6 23.5 12 23.5z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 6.8l3.8 3C6.5 7 9 5 12 5z"/></svg>Inloggen met Google</button><button class="btn gbtn" id="bMail" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" style="background:none;padding:0"><path fill="none" stroke="currentColor" stroke-width="2" d="M3 5.5h18v13H3z M3.5 6l8.5 7 8.5-7"/></svg>Inloggen met e-mail</button><button class="btn gbtn" id="bGuest" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" style="background:none;padding:0"><path fill="none" stroke="currentColor" stroke-width="2" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>Verder zonder account</button></div>
   <p class="note" id="loginErr"></p>
-  <h3>Of zonder account</h3>
-  <p class="note">Je puzzels en groepen staan dan alleen op dit apparaat. Je kunt later alsnog een account koppelen.</p></div>
-  <div class="form"><label>Je naam <input class="txt" id="nameIn" maxlength="30" autocomplete="nickname"></label><button class="btn" id="bName" type="button">Verder zonder account</button></div>
+  </div>
+  <div class="form" id="nameForm"><label>Je naam <input class="txt" id="nameIn" maxlength="30" autocomplete="nickname"></label><button class="btn" id="bName" type="button">Verder zonder account</button></div>
 </section>
 
 <section class="view" id="vHome" hidden>
@@ -237,6 +236,14 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
   </main>
 </div>
 
+<div class="modal" id="mGuest" hidden>
+  <div class="sheet">
+    <h2>Verder zonder account</h2>
+    <label class="note" style="display:grid;gap:4px">Je naam <input class="txt" id="guestIn" maxlength="30" autocomplete="nickname" placeholder="Zo zien je medespelers je"></label>
+    <p class="note">Let op: zonder account worden je puzzels, groepen en voortgang alleen op dit apparaat bewaard. Je kunt later alsnog een Google-account of e-mailadres koppelen, dan neem je alles mee.</p>
+    <div class="row"><button class="btn pri" id="bGuestGo" type="button">Verder</button><button class="btn" id="bGuestClose" type="button">Annuleren</button></div>
+  </div>
+</div>
 <div class="modal" id="mMail" hidden>
   <div class="sheet">
     <h2>Inloggen met e-mail</h2>
