@@ -11,4 +11,4 @@ export const firebaseConfig = {
 };
 
 // Adres van de scan-server (Cloudflare Worker), bijv. "https://puzzelapp-scan.jouwnaam.workers.dev". Leeg = scannen uit.
-export const scanUrl = "";
+export const scanUrl = "https://puzzelapp-scan.ernst-traag-463.workers.dev";
