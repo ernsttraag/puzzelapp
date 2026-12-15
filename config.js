@@ -9,3 +9,6 @@ export const firebaseConfig = {
   appId: "1:1095549620473:web:2fba65bc1cd7a514091228",
   measurementId: "G-9EHSK3T8PJ"
 };
+
+// Adres van de scan-server (Cloudflare Worker), bijv. "https://puzzelapp-scan.jouwnaam.workers.dev". Leeg = scannen uit.
+export const scanUrl = "";

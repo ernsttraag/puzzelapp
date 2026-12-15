@@ -1,5 +1,7 @@
-import { firebaseConfig } from './config.js';
-import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
+import * as CFG from './config.js';
+import { initScan, openScan } from './scan.js';
+const firebaseConfig = CFG.firebaseConfig, SCAN_URL = (CFG.scanUrl || '').replace(/\/+$/, '');
+import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink, EmailAuthProvider, linkWithCredential, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
 
 const $ = s => document.querySelector(s);
 const LS = 'puzzelapp.v1';
@@ -385,14 +387,15 @@ $('#bUseEmpty').onclick = () => {
   if (!nameTouched) $('#addName').value = 'Eigen rooster';
   $('#addInfo').textContent = 'Leeg rooster klaargezet. Kies een naam en de groep hierboven.';
 };
-async function addPuzzle(p, code) {
+async function addPuzzle(p, code, stay) {
   const id = 'p' + Date.now();
   await setDoc(pref(code, id), { title: p.title, grid: p.grid, cl: p.cl, created: Date.now(), by: uid });
   await setDoc(fref(code, id), { cells: {} });
-  backTo = '#g-' + code;
   const full = { ...p, id, group: code, created: Date.now(), fills: {} };
-  load(full); go(puzzleHash(full));
+  if (!stay) openAdded(full);
+  return full;
 }
+function openAdded(full) { backTo = '#g-' + full.group; load(full); go(puzzleHash(full)); }
 async function movePuzzle(p, code) {
   try {
     const fs = await getDoc(fref(p.group, p.id)); const cells = fs.exists() ? { ...(fs.data().cells || {}) } : {};
@@ -753,9 +756,9 @@ function renderAccount() {
   const u = auth && auth.currentUser;
   const mail = u && !u.isAnonymous ? (u.email || (u.providerData[0] && u.providerData[0].email) || '') : '';
   $('#acctTxt').textContent = isAnon()
-    ? 'Je speelt als ' + local.name + ', zonder account. Je puzzels en groepen staan alleen op dit apparaat. Koppel een Google-account om ook op andere apparaten verder te puzzelen.'
-    : 'Je speelt als ' + local.name + ', ingelogd met Google' + (mail ? ' (' + mail + ')' : '') + '. Op elk apparaat waar je zo inlogt, zie je dezelfde puzzels en groepen.';
-  $('#bLink').hidden = !isAnon(); $('#bLogout').hidden = isAnon();
+    ? 'Je speelt als ' + local.name + ', zonder account. Je puzzels en groepen staan alleen op dit apparaat. Koppel een Google-account of e-mailadres om ook op andere apparaten verder te puzzelen.'
+    : 'Je speelt als ' + local.name + ', ingelogd met ' + (u.providerData.some(x => x.providerId === 'google.com') ? 'Google' : 'e-mail') + (mail ? ' (' + mail + ')' : '') + '. Op elk apparaat waar je zo inlogt, zie je dezelfde puzzels en groepen.';
+  $('#bLink').hidden = !isAnon(); $('#bLinkMail').hidden = !isAnon(); $('#bLogout').hidden = isAnon();
 }
 async function googleLogin(errEl) {
   errEl.textContent = '';
@@ -787,6 +790,60 @@ async function googleLogin(errEl) {
 function googleName() { const u = auth.currentUser; const n = (u && u.displayName) || ''; return n.split(' ')[0].slice(0, 30); }
 function afterGoogle() { if (!local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); } syncMyName(); renderAccount(); }
 let carryGroups = null;
+
+/* inloggen met een link per e-mail (werkt met elk e-mailadres: Outlook, Hotmail, Gmail, …) */
+const MAIL_KEY = 'puzzelapp.mail';
+function openMail() { $('#mMail').hidden = false; $('#mailInfo').textContent = ''; $('#mailIn').value = (() => { try { return localStorage.getItem(MAIL_KEY) || ''; } catch (e) { return ''; } })(); setTimeout(() => $('#mailIn').focus(), 50); }
+$('#bMailClose').onclick = () => { $('#mMail').hidden = true; };
+$('#mailIn').onkeydown = e => { if (e.key === 'Enter') $('#bMailSend').click(); };
+$('#bMailSend').onclick = async () => {
+  const mail = $('#mailIn').value.trim(), info = $('#mailInfo'), b = $('#bMailSend');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { info.textContent = 'Vul een geldig e-mailadres in.'; return; }
+  b.disabled = true; info.textContent = 'Versturen…';
+  try {
+    await sendSignInLinkToEmail(auth, mail, { url: location.origin + location.pathname, handleCodeInApp: true });
+    try { localStorage.setItem(MAIL_KEY, mail); } catch (e) {}
+    if (VIEW === 'name') { const n = $('#nameIn').value.trim(); if (n) { local.name = n.slice(0, 30); local.nameSet = true; store.set(local); } }
+    info.textContent = 'Verstuurd naar ' + mail + '. Open de e-mail op dit apparaat en tik op de link (kijk ook bij spam). Daarna ben je ingelogd.';
+  } catch (e) {
+    console.warn(e);
+    info.textContent = e.code === 'auth/operation-not-allowed' ? 'Inloggen met e-mail staat nog niet aan in Firebase (Authentication → Sign-in method → E-mail/wachtwoord → E-maillink).'
+      : e.code === 'auth/invalid-email' ? 'Dit e-mailadres klopt niet.'
+      : e.code === 'auth/quota-exceeded' ? 'Er zijn vandaag te veel inlogmails verstuurd. Probeer het morgen opnieuw.'
+      : 'Versturen lukte niet (' + (e.code || 'onbekend') + ').';
+  }
+  b.disabled = false;
+};
+let mailLink = null;
+async function finishMail(user) {
+  const href = mailLink; mailLink = null;
+  for (let i = 0; i < 50 && !groupsReady; i++) await new Promise(r => setTimeout(r, 100)); // eerst de groepen van dit apparaat kennen
+  history.replaceState(null, '', location.pathname + location.hash);
+  let mail = ''; try { mail = localStorage.getItem(MAIL_KEY) || ''; } catch (e) {}
+  if (!mail) mail = (prompt('Vul je e-mailadres in om het inloggen af te ronden') || '').trim();
+  if (!mail) return;
+  const show = t => { $('#mMail').hidden = false; $('#mailIn').value = mail; $('#mailInfo').textContent = t; };
+  try {
+    if (user && user.isAnonymous) {
+      const oldGroups = groups.map(g => g.code);
+      try { await linkWithCredential(user, EmailAuthProvider.credentialWithLink(mail, href)); afterMail(mail); return; }
+      catch (e) {
+        if (e.code !== 'auth/credential-already-in-use' && e.code !== 'auth/email-already-in-use' && e.code !== 'auth/provider-already-linked') throw e;
+        for (const code of oldGroups) await leaveGroupQuiet(code);
+        carryGroups = oldGroups;
+      }
+    }
+    await signInWithEmailLink(auth, mail, href);
+    if (!local.name) { local.name = mailName(mail); store.set(local); }
+  } catch (e) {
+    console.warn(e);
+    show(e.code === 'auth/invalid-action-code' || e.code === 'auth/expired-action-code' ? 'Deze inloglink is al gebruikt of verlopen. Vraag hieronder een nieuwe aan.' : 'Inloggen met de link lukte niet (' + (e.code || 'onbekend') + ').');
+  }
+}
+function mailName(mail) { const n = mail.split('@')[0].split(/[._-]/)[0]; return (n.charAt(0).toUpperCase() + n.slice(1)).slice(0, 30) || 'Puzzelaar'; }
+function afterMail(mail) { if (!local.name) { local.name = mailName(mail); store.set(local); } syncMyName(); renderAccount(); if (VIEW === 'name' || VIEW === 'boot') { const h = pendingHash || '#menu'; pendingHash = null; go(h); } }
+$('#bMail').onclick = openMail;
+$('#bLinkMail').onclick = openMail;
 async function leaveGroupQuiet(code) {
   try { const s = await getDoc(gref(code)); const d = s.data(); const names = { ...(d.names || {}) }; delete names[uid]; await updateDoc(gref(code), { members: d.members.filter(m => m !== uid), names }); } catch (e) {}
 }
@@ -833,13 +890,23 @@ if (/VUL-IN/.test(JSON.stringify(firebaseConfig))) boot('Deze app is nog niet ge
 else {
   try {
     app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app);
+    try { if (isSignInWithEmailLink(auth, location.href)) mailLink = location.href; } catch (e) {}
     onAuthStateChanged(auth, user => {
       if (!user) { signInAnonymously(auth).catch(e => { console.warn(e); boot('Inloggen lukt niet. Staat "Anoniem" aan bij Firebase Authentication?'); }); return; }
+      if (mailLink) finishMail(user);
       if (uid === user.uid) { renderAccount(); return; }
       resetUser(); uid = user.uid; watchGroups();
-      if (!user.isAnonymous && !local.name) { local.name = googleName() || 'Puzzelaar'; store.set(local); }
+      if (!user.isAnonymous && !local.name) { local.name = googleName() || (user.email ? mailName(user.email) : 'Puzzelaar'); store.set(local); }
       if (carryGroups) { const list = carryGroups; carryGroups = null; (async () => { for (const c of list) { try { await joinGroup(c); } catch (e) {} } })(); }
       route();
     });
   } catch (e) { console.warn(e); boot('Firebase kon niet starten. Controleer config.js.'); }
 }
+
+/* ---------- scannen ---------- */
+initScan({
+  scanUrl: SCAN_URL, auth: () => auth, isAnon, groups: () => groups, addTarget: () => addTarget,
+  local: () => local, saveLocal: () => store.set(local), computeSlots, enumLen,
+  addPuzzle, openAdded, go,
+  showLogin: () => { go('#menu'); setTimeout(() => { const a = document.querySelector('.acct'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150); },
+});
