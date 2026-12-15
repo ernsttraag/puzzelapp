@@ -557,14 +557,24 @@ function keepVisible() { if (!kbdOpen) return; requestAnimationFrame(() => { con
 const ZMIN = 1, ZMAX = 4;
 let zoom = Math.min(ZMAX, Math.max(ZMIN, +local.zoom || 1));
 const zvp = $('#zvp'), wrapEl = $('#wrap');
-function baseWidth() { const main = zvp.parentElement, cs = getComputedStyle(main); const avail = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); return { avail, base: Math.min(avail, innerHeight * 0.8) }; }
+const wide = () => matchMedia('(min-width:860px)').matches;
+function baseWidth() {
+  if (wide() && P && P.grid) { // laptop/tv: rooster zo groot als de ruimte toelaat, in hoogte én breedte
+    const w = zvp.clientWidth - 4, h = zvp.clientHeight - 4, ratio = cols(P.grid) / P.grid.length;
+    const base = Math.max(200, Math.floor(Math.min(w, (h - 6) * ratio + 6)));
+    return { avail: w, base };
+  }
+  const main = zvp.parentElement, cs = getComputedStyle(main); const avail = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); return { avail, base: Math.min(avail, innerHeight * 0.8) };
+}
+function headerHeight() { const h = document.querySelector('header'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); }
 function applyZoom(z, cx, cy) {
+  headerHeight();
   z = Math.min(ZMAX, Math.max(ZMIN, z));
   const { avail, base } = baseWidth(), old = zoom, r = zvp.getBoundingClientRect();
   const ox = cx == null ? r.width / 2 : cx - r.left, oy = cy == null ? r.height / 2 : cy - r.top;
   const px = zvp.scrollLeft + ox, py = zvp.scrollTop + oy;
   zoom = z;
-  if (z <= 1.001) { zoom = 1; zvp.classList.remove('zoomed'); zvp.style.width = ''; wrapEl.style.width = ''; }
+  if (z <= 1.001) { zoom = 1; zvp.classList.remove('zoomed'); zvp.style.width = ''; wrapEl.style.width = wide() ? base + 'px' : ''; }
   else { zvp.classList.add('zoomed'); wrapEl.style.width = Math.round(base * z) + 'px'; zvp.style.width = Math.round(Math.min(avail, base * z)) + 'px'; const k = zoom / old; zvp.scrollLeft = px * k - ox; zvp.scrollTop = py * k - oy; }
   $('#zLbl').textContent = Math.round(zoom * 100) + '%'; $('#bZoomOut').disabled = zoom <= 1; $('#bZoomIn').disabled = zoom >= ZMAX; $('#bZoomFit').hidden = zoom <= 1;
   local.zoom = zoom; store.set(local); renderPop();

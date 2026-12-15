@@ -69,7 +69,7 @@ details{margin-top:24px}summary{cursor:pointer;font-weight:600;min-height:44px;d
 .msg{background:var(--soft);border-left:4px solid var(--acc);padding:8px 12px;border-radius:6px;margin:0 0 12px;font-size:15px}
 
 .app{display:grid;grid-template-columns:minmax(0,1fr)}
-@media(min-width:860px){.app{grid-template-columns:minmax(290px,380px) minmax(0,1fr);height:calc(100dvh - 80px)}.app aside{order:0;overflow:auto;border-inline-end:3px solid var(--line)}.app main{order:1;overflow:auto}}
+@media(min-width:860px){.app{grid-template-columns:minmax(290px,380px) minmax(0,1fr);height:calc(100dvh - var(--hh,80px))}.app aside{order:0;overflow:auto;border-inline-end:3px solid var(--line)}.app main{order:1;overflow:auto}}
 aside{order:2;padding:8px 16px 32px}
 aside h2{font-size:15px;font-weight:800;margin:18px 0 6px;padding-bottom:4px;border-bottom:2px solid var(--line)}
 aside p.n{margin:0 0 6px;color:var(--mute);font-size:14px}
@@ -102,6 +102,24 @@ main{order:1;padding:14px 16px 24px}
 .zoomvp.zoomed{cursor:grab}.zoomvp.dragging{cursor:grabbing;user-select:none}.zoomvp.dragging .cell{cursor:grabbing}
 .zoombar{display:flex;justify-content:flex-end;align-items:center;gap:6px;max-width:min(100%,80dvh);margin:0 auto 8px;font-size:14px;color:var(--mute)}
 .zoombar span{min-width:3.4em;text-align:center}
+.zoombar .prog{min-width:0;text-align:start;margin-inline-end:auto;font-size:13px}
+#bClear{margin-inline-start:10px;font-size:14px;font-weight:600;width:auto;padding-inline:12px}
+@media(min-width:860px){
+.app main{display:flex;flex-direction:column;overflow:hidden;padding:10px 16px}
+.app main>.bar,.app main>.zoombar,.app main>.ro,.app main>.who{max-width:none;width:100%;flex:none}
+.app main>.bar{margin-bottom:8px}.app main>.zoombar{margin-bottom:6px}.app main>.who{margin-top:6px}
+.zoomvp{flex:1 1 auto;min-height:0;width:100%;overflow:auto;overscroll-behavior:contain}
+.zoomvp.zoomed{max-height:none;width:100%!important}
+.zoomvp .wrap,.zoomvp.zoomed .wrap{max-width:none;margin:0 auto}
+}
+@media(min-width:860px) and (max-height:820px){
+header{padding:6px 16px;gap:6px 12px}header h1{font-size:22px}header h1 small{display:inline;margin-inline-start:10px;font-size:12px}
+header .btn{min-height:36px;padding-block:4px}
+.app main{padding:6px 12px}
+.app main>.bar{padding:6px 10px;min-height:0;font-size:16px;margin-bottom:6px;align-items:center}
+.barbtns{flex-direction:row}.barbtns .btn{min-height:38px}#bSug{min-height:38px}
+.zoombar .btn{min-height:32px;padding-block:2px}
+}
 .zb{min-height:36px;min-width:40px;padding:0 10px;font-size:20px;line-height:1}.zb.fit{font-size:14px}
 @media(max-width:859px){.bar{position:sticky;top:0;z-index:8}}
 .grid{display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));border:3px solid #111;background:#555;gap:1px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
@@ -124,7 +142,7 @@ main{order:1;padding:14px 16px 24px}
 .kbd button.ij{font-size:17px;letter-spacing:-.02em}
 .cell .dg{display:inline-block;transform:scaleX(.9);letter-spacing:-.02em;white-space:nowrap}
 .kbd button.w{flex-grow:1.5;max-width:80px;font-size:22px}
-body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:calc(100dvh - 80px - var(--kbh))}}html{scroll-padding-bottom:var(--kbh,0px);scroll-padding-top:var(--barh,0px)}
+body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:calc(100dvh - var(--hh,80px) - var(--kbh))}}html{scroll-padding-bottom:var(--kbh,0px);scroll-padding-top:var(--barh,0px)}
 
 .modal{position:fixed;inset:0;z-index:20;background:rgb(0 0 0 / .6);display:grid;place-items:center;padding:16px}
 .sheet{background:var(--bg);color:var(--ink);border-radius:12px;width:min(100%,560px);max-height:calc(100dvh - 32px);overflow:auto;padding:20px}
@@ -183,7 +201,7 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
   <main>
     <div class="ro" id="ro" hidden></div>
     <div class="bar" id="bar"><div id="barTxt"></div><div class="barbtns"><button class="btn pri" id="bType" type="button">Invullen</button><button class="btn" id="bSug" type="button" hidden>Suggestie</button></div></div>
-    <div class="zoombar" id="zbar"><button class="btn zb" id="bZoomOut" type="button" aria-label="Uitzoomen">−</button><span id="zLbl">100%</span><button class="btn zb" id="bZoomIn" type="button" aria-label="Inzoomen">+</button><button class="btn zb fit" id="bZoomFit" type="button" hidden>Passend</button></div>
+    <div class="zoombar" id="zbar"><span class="prog" id="prog"></span><button class="btn zb" id="bZoomOut" type="button" aria-label="Uitzoomen">−</button><span id="zLbl">100%</span><button class="btn zb" id="bZoomIn" type="button" aria-label="Inzoomen">+</button><button class="btn zb fit" id="bZoomFit" type="button" hidden>Passend</button><button class="btn zb" id="bClear" type="button">Woord wissen</button></div>
     <div class="zoomvp" id="zvp">
     <div class="wrap" id="wrap">
       <div class="grid" id="grid" role="grid" aria-label="Puzzelrooster"></div>
@@ -191,7 +209,6 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
     </div>
     </div>
     <div class="who" id="who" hidden></div>
-    <div class="foot"><span id="prog"></span><button class="btn" id="bClear" type="button">Woord wissen</button></div>
   </main>
 </div>
 
