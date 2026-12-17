@@ -35,6 +35,25 @@ function computeSlots(g) {
   }
   return out;
 }
+/* Zweedse puzzel: de omschrijvingen staan in vakjes van het rooster; elke omschrijving wijst naar het vakje waar het antwoord begint */
+const isZw = p => !!p && p.type === 'zw';
+function zwCl(zw) { const cl = { a: {}, d: {} }; zw.forEach((z, i) => { cl[z.d][String(i + 1)] = z.t; }); return cl; }
+function zwSlots(p) {
+  return p.zw.map((z, i) => {
+    const cells = []; let r = z.sr, c = z.sc;
+    while (!blk(p.grid, r, c)) { cells.push([r, c]); if (z.d === 'a') c++; else r++; }
+    return { dir: z.d, r: z.sr, c: z.sc, num: String(i + 1), cells, zr: z.r, zc: z.c };
+  }).filter(s => s.cells.length);
+}
+const buildSlots = p => isZw(p) ? zwSlots(p) : computeSlots(p.grid);
+function zwArrow(s) {
+  const dr = s.r - s.zr, dc = s.c - s.zc;
+  if (dr === 0 && dc === 1) return s.dir === 'a' ? '→' : '↴';
+  if (dr === 1 && dc === 0) return s.dir === 'd' ? '↓' : '↳';
+  return s.dir === 'a' ? '→' : '↓';
+}
+const slotName = s => isZw(P) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}) });
 const clueOf = s => (P.cl[s.dir] || {})[s.num] || '';
 function enumLen(t) { const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/); if (!m) return 0; return (m[1].match(/\d+/g) || []).reduce((a, b) => a + +b, 0); }
 const bad = s => { const L = enumLen(clueOf(s)); return L > 0 && L !== s.cells.length; };
@@ -51,7 +70,14 @@ function cleanPuzzle(d) {
   const grid = Array.isArray(d.grid) ? d.grid.map(String).filter(x => /^[#.]+$/.test(x)) : [];
   if (!grid.length) return null; const C = Math.max(...grid.map(x => x.length));
   const cl = { a: {}, d: {} }; for (const k of ['a', 'd']) for (const [n, t] of Object.entries((d.cl && d.cl[k]) || {})) cl[k][String(n)] = String(t);
-  return { title: String(d.title || 'Puzzel').slice(0, 100), grid: grid.map(x => x.padEnd(C, '#')), cl };
+  const out = { title: String(d.title || 'Puzzel').slice(0, 100), grid: grid.map(x => x.padEnd(C, '#')), cl };
+  if (d.type === 'zw' && Array.isArray(d.zw)) {
+    out.type = 'zw';
+    out.zw = d.zw.slice(0, 800).map(z => ({ r: +z.r | 0, c: +z.c | 0, t: String(z.t || ''), d: z.d === 'd' ? 'd' : 'a', sr: +z.sr | 0, sc: +z.sc | 0 }));
+    out.sol = {}; for (const [k, v] of Object.entries(d.sol || {})) if (/^\d+,\d+$/.test(k) && +v > 0) out.sol[k] = +v | 0;
+    out.cl = zwCl(out.zw);
+  }
+  return out;
 }
 
 /* ---------- opslag ---------- */
@@ -62,7 +88,7 @@ const groupName = code => { const g = groups.find(x => x.code === code); return 
 let metaT = null, metaDirty = false;
 function metaChanged() {
   if (P.demo) return;
-  metaDirty = true; clearTimeout(metaT); const code = P.group, id = P.id, body = { title: P.title, grid: P.grid, cl: P.cl };
+  metaDirty = true; clearTimeout(metaT); const code = P.group, id = P.id, body = pdoc(P);
   metaT = setTimeout(async () => { try { await updateDoc(pref(code, id), body); } catch (e) { writeFailed(e); } metaDirty = false; }, 700);
 }
 function setFill(k, v) {
@@ -340,7 +366,7 @@ function watchSpace(code) {
     sp.ready = true;
     if (P && !P.demo && P.group === code) {
       const d = sp.list.find(x => x.id === P.id);
-      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title]) !== JSON.stringify([P.grid, P.cl, P.title])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; load(P, true); } }
+      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } load(P, true); } }
       else if (!d && VIEW === 'puzzle') go(backTo || '#menu');
     }
     refresh();
@@ -392,7 +418,7 @@ async function addEmpty(code, btn) {
 }
 async function addPuzzle(p, code, stay) {
   const id = 'p' + Date.now();
-  await setDoc(pref(code, id), { title: p.title, grid: p.grid, cl: p.cl, created: Date.now(), by: uid });
+  await setDoc(pref(code, id), { ...pdoc(p), created: Date.now(), by: uid });
   await setDoc(fref(code, id), { cells: {} });
   const full = { ...p, id, group: code, created: Date.now(), fills: {} };
   if (!stay) openAdded(full);
@@ -402,7 +428,7 @@ function openAdded(full) { backTo = '#g-' + full.group; load(full); go(puzzleHas
 async function movePuzzle(p, code) {
   try {
     const fs = await getDoc(fref(p.group, p.id)); const cells = fs.exists() ? { ...(fs.data().cells || {}) } : {};
-    await setDoc(pref(code, p.id), { title: p.title, grid: p.grid, cl: p.cl, created: p.created || Date.now(), by: uid });
+    await setDoc(pref(code, p.id), { ...pdoc(p), created: p.created || Date.now(), by: uid });
     await setDoc(fref(code, p.id), { cells });
     const from = p.group;
     if (P && P.id === p.id && P.group === from) { P.group = code; watchFills(); watchPresence(); if (VIEW === 'puzzle') history.replaceState(null, '', puzzleHash(P)); }
@@ -414,7 +440,7 @@ function alert2(t) { const m = $('#homeMsg'); m.textContent = t; m.hidden = fals
 
 /* ---------- puzzel tonen ---------- */
 function load(p, keepCursor) {
-  const same = P && P.id === p.id && P.group === p.group; P = p; if (!P.fills) P.fills = {}; slots = computeSlots(P.grid);
+  const same = P && P.id === p.id && P.group === p.group; P = p; if (!P.fills) P.fills = {}; slots = buildSlots(P);
   if (!(same && keepCursor && !blk(P.grid, cur.r, cur.c))) { const f = slots[0]; cur = f ? { r: f.r, c: f.c } : { r: 0, c: 0 }; dir = f ? f.dir : 'a'; popFor = null; }
   if (!same) { edit = false; ro = false; watchFills(); watchPresence(); if (!P.demo) { local.cur = P.group + '/' + P.id; store.set(local); } }
   if (VIEW === 'puzzle') { $('#title').textContent = P.title; renderAll(); }
@@ -423,6 +449,7 @@ function load(p, keepCursor) {
 function openPuzzle(p) { if (!P || P.id !== p.id || P.group !== p.group) load({ ...p, fills: {} }); show('puzzle'); }
 function subtitle() {
   if (P.demo) return 'Voorbeeldpuzzel';
+  if (isZw(P)) return groupName(P.group) + ' · Zweedse puzzel · ' + P.grid.length + ' × ' + P.grid[0].length + ' · ' + slots.length + ' omschrijvingen';
   const tot = Object.values(P.cl.a).filter(Boolean).length + Object.values(P.cl.d).filter(Boolean).length;
   const ok = slots.filter(s => clueOf(s) && !bad(s)).length;
   return groupName(P.group) + ' · ' + P.grid.length + ' × ' + P.grid[0].length + (tot ? ' · ' + ok + ' van ' + tot + ' omschrijvingen passen' : '');
@@ -432,17 +459,27 @@ function renderGrid() {
   const g = P.grid, el = $('#grid'); el.style.setProperty('--c', cols(g));
   const nums = {}, wrong = new Set();
   const sg = new Set();
-  for (const s of slots) { const k = s.r + ',' + s.c; if (!nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); }
+  const zw = isZw(P), zc = {};
+  for (const s of slots) { const k = s.r + ',' + s.c; if (!zw && !nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); if (zw) (zc[s.zr + ',' + s.zc] = zc[s.zr + ',' + s.zc] || []).push(s); }
   const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
+  const sol = (zw && P.sol) || {};
   let h = '';
   for (let r = 0; r < rows(g); r++) for (let c = 0; c < cols(g); c++) {
     const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
+    if (b && zc[k]) { h += '<div class="cell zc" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + zc[k].map(s => '<div' + (s === act ? ' class="on"' : '') + '>' + esc(clueOf(s)) + '<em>' + zwArrow(s) + '</em></div>').join('') + '</div>'; continue; }
+    if (!b && sol[k]) cl += ' so';
     if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
     if (sg.has(k)) cl += ' sg';
     if (!b && fill(r, c).length > 1) cl += ' ij';
-    h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c)))) + '</div>';
+    h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c))) + (sol[k] ? '<b class="sn">' + sol[k] + '</b>' : '')) + '</div>';
   }
-  el.innerHTML = h; paintOthers();
+  el.innerHTML = h; paintOthers(); renderSol();
+}
+function renderSol() {
+  const bx = $('#solbar'); if (!bx) return;
+  const list = isZw(P) && P.sol ? Object.entries(P.sol).sort((a, b) => a[1] - b[1]) : [];
+  bx.hidden = !list.length; if (!list.length) { bx.textContent = ''; return; }
+  bx.innerHTML = '<b>Oplossing</b>' + list.map(([k, n]) => { const [r, c] = k.split(',').map(Number); return '<span data-r="' + r + '" data-c="' + c + '"><i>' + n + '</i>' + esc(fill(r, c)) + '</span>'; }).join('');
 }
 function renderClues() {
   const box = $('#clues'); box.innerHTML = '';
@@ -458,10 +495,10 @@ function renderClues() {
     const ul = document.createElement('ul'); ul.className = 'cl';
     for (const s of slots.filter(x => x.dir === d)) {
       const li = document.createElement('li');
-      const b = document.createElement('b'); b.textContent = s.num; li.appendChild(b);
+      const b = document.createElement('b'); b.textContent = isZw(P) ? zwArrow(s) : s.num; li.appendChild(b);
       if (edit) {
         const ta = document.createElement('textarea'); ta.value = clueOf(s); ta.placeholder = 'Omschrijving';
-        ta.oninput = () => { P.cl[d][s.num] = ta.value; metaChanged(); }; li.appendChild(ta);
+        ta.oninput = () => { P.cl[d][s.num] = ta.value; if (isZw(P)) P.zw[+s.num - 1].t = ta.value; metaChanged(); }; li.appendChild(ta);
       } else {
         const sp = document.createElement('span'), t = clueOf(s);
         if (t) sp.textContent = t; else { const e = document.createElement('em'); e.textContent = '(geen omschrijving)'; sp.appendChild(e); }
@@ -491,11 +528,12 @@ function renderBar() {
   if (edit) {
     bar.classList.add('edit'); $('#bSug').hidden = true;
     const n = slots.filter(bad).length, lo = looseClues().length;
+    if (isZw(P)) { bt.textContent = 'Bewerkmodus: pas de omschrijvingen aan in de lijst. Bij een Zweedse puzzel blijven de vakjes zoals ze gescand zijn.'; return; }
     bt.textContent = 'Bewerkmodus: tik op vakjes om ze zwart of wit te maken. ' + (n || lo ? 'Rood = lengte klopt niet met de omschrijving (' + n + ' woorden' + (lo ? ', ' + lo + ' nummers ontbreken' : '') + ').' : 'Alle omschrijvingen passen.'); return;
   }
   const s = slotAt(cur.r, cur.c, dir);
   if (!s) bt.textContent = 'Tik op een vakje om te beginnen.';
-  else { const b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal'); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
+  else { const b = document.createElement('b'); b.textContent = slotName(s); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
   $('#bType').disabled = ro; requestAnimationFrame(barHeight);
   const sb = $('#bSug'); sb.hidden = !s; if (s) { const n = sugList(s).length; sb.textContent = n ? 'Suggesties (' + n + ')' : 'Suggestie'; sb.classList.toggle('has', !!n); }
 }
@@ -504,8 +542,8 @@ function renderPop() {
   if (edit || !popFor || popFor !== cur.r + ',' + cur.c) { pop.hidden = true; return; }
   const st = startsAt(cur.r, cur.c); if (!st.length) { pop.hidden = true; return; }
   pop.textContent = '';
-  for (const s of st) { const p = document.createElement('p'), b = document.createElement('b'); b.textContent = s.num + (s.dir === 'a' ? ' horizontaal: ' : ' verticaal: '); p.append(b, document.createTextNode(clueOf(s) || '(geen omschrijving)')); pop.appendChild(p); }
-  for (const s of st) { const n = sugList(s).length; if (!n) continue; const b = document.createElement('button'); b.type = 'button'; b.className = 'popsg'; b.textContent = n + (n === 1 ? ' suggestie' : ' suggesties') + ' bij ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal') + ' bekijken'; b.onclick = () => { dir = s.dir; renderAll(); openSug(s); }; pop.appendChild(b); }
+  for (const s of st) { const p = document.createElement('p'), b = document.createElement('b'); b.textContent = slotName(s) + ': '; p.append(b, document.createTextNode(clueOf(s) || '(geen omschrijving)')); pop.appendChild(p); }
+  for (const s of st) { const n = sugList(s).length; if (!n) continue; const b = document.createElement('button'); b.type = 'button'; b.className = 'popsg'; b.textContent = n + (n === 1 ? ' suggestie' : ' suggesties') + ' bij ' + slotName(s).toLowerCase() + ' bekijken'; b.onclick = () => { dir = s.dir; renderAll(); openSug(s); }; pop.appendChild(b); }
   pop.hidden = false;
   const cell = $('#grid').querySelector('[data-r="' + cur.r + '"][data-c="' + cur.c + '"]'), wr = $('#wrap'); if (!cell) return;
   const cr = cell.getBoundingClientRect(), wb = wr.getBoundingClientRect();
@@ -624,9 +662,14 @@ $('#grid').addEventListener('click', e => {
   if (Date.now() - pinchedAt < 400) return;
   const el = e.target.closest('.cell'); if (!el) return;
   const r = +el.dataset.r, c = +el.dataset.c;
+  if (edit && isZw(P)) return;
+  if (P.grid[r][c] === '#' && isZw(P)) { // tik op een omschrijvingsvakje: kies die omschrijving (bij twee: om en om)
+    const here = slots.filter(s => s.zr === r && s.zc === c);
+    if (here.length) { const a = slotAt(cur.r, cur.c, dir), i = here.indexOf(a), s = here[(i + 1) % here.length]; cur = { r: s.r, c: s.c }; dir = s.dir; popFor = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; }
+  }
   if (edit) {
     const row = P.grid[r].split(''); row[c] = row[c] === '#' ? '.' : '#'; P.grid[r] = row.join('');
-    if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = computeSlots(P.grid); metaChanged(); renderAll(); return;
+    if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = buildSlots(P); metaChanged(); renderAll(); return;
   }
   if (P.grid[r][c] === '#') { popFor = null; renderPop(); return; }
   if (r === cur.r && c === cur.c) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
@@ -635,6 +678,11 @@ $('#grid').addEventListener('click', e => {
     const st = startsAt(r, c); if (st.length && !st.some(s => s.dir === dir)) dir = st[0].dir;
   }
   popFor = r + ',' + c; renderAll(); sendPresence(); if (typing()) focusKb();
+});
+$('#solbar').addEventListener('click', e => {
+  const sp = e.target.closest('span[data-r]'); if (!sp) return; const r = +sp.dataset.r, c = +sp.dataset.c;
+  cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+  popFor = null; renderAll(); sendPresence(); centerCell(true); if (typing()) focusKb();
 });
 $('#bType').onclick = () => { if (kbdOpen) setKbd(false); else { if (!slotAt(cur.r, cur.c, dir) && slots[0]) { cur = { r: slots[0].r, c: slots[0].c }; dir = slots[0].dir; renderAll(); } setKbd(true); } };
 const typeBtn = () => { $('#bType').textContent = typing() ? 'Klaar' : 'Invullen'; };
@@ -697,7 +745,7 @@ function sugUnits(text) { // letters per vakje; in Nederlandse puzzels is IJ alt
 function renderSug() {
   if (sugAsking) return;
   const s = curSugSlot(); if (!s) { $('#mSug').hidden = true; return; }
-  $('#sugH').textContent = 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+  $('#sugH').textContent = isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
   $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
   $('#sugIn').maxLength = Math.max(s.cells.length + 6, 12); $('#sugIn').placeholder = s.cells.length + ' letters';
   const ul = $('#sugList'); ul.textContent = '';

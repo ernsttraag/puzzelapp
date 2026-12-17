@@ -154,6 +154,16 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
 .sheet h2{margin:0 0 12px;font-size:24px;font-weight:800;line-height:1.1}
 
 .sheet img{display:block;max-width:100%;max-height:55dvh;border-radius:8px}
+.cell.zc{background:#dde3ea;color:#111;display:flex;flex-direction:column;align-items:stretch;padding:1px;overflow:hidden;font:600 calc(15cqw / var(--c)) / 1.05 "Libre Franklin",system-ui,sans-serif;text-transform:none;cursor:pointer;letter-spacing:-.01em}
+.cell.zc div{flex:1 1 0;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:hidden;overflow-wrap:anywhere;hyphens:auto}
+.cell.zc div+div{border-top:1px solid #8794a2}
+.cell.zc div.on{background:var(--hi)}
+.cell.zc em{font-style:normal;font-weight:800;line-height:1;margin-top:1px}
+.cell b.sn{position:absolute;right:5%;bottom:3%;font:600 calc(20cqw / var(--c)) / 1 Archivo,sans-serif;color:#7a5b00}
+.cell.so{box-shadow:inset 0 0 0 calc(5cqw / var(--c)) #f2c200}
+.solbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:10px 0 4px}.solbar b{margin-right:6px;font-size:14px}
+.solbar span{position:relative;width:30px;height:34px;display:grid;place-items:center;background:#fff;color:#111;border:2px solid #f2c200;font:700 18px/1 Archivo,sans-serif;cursor:pointer}
+.solbar span i{position:absolute;left:2px;top:1px;font:500 9px/1 Archivo,sans-serif;font-style:normal;color:#7a5b00}
 .legal{margin:40px 0 8px;text-align:center;font-size:12px;color:var(--mute)}.legal a{color:inherit}
 .sub3{font-size:16px;font-weight:800;margin:22px 0 4px}
 .frame{position:relative;width:fit-content;margin:0 auto;touch-action:none;overflow:hidden;border-radius:8px}
@@ -238,6 +248,7 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
       <div class="pop" id="pop" hidden></div>
     </div>
     </div>
+    <div class="solbar" id="solbar" hidden></div>
     <div class="who" id="who" hidden></div>
   </main>
 </div>

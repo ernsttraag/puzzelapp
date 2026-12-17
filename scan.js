@@ -202,7 +202,7 @@ export function parseGrid(t) {
 }
 
 /* ---------- stap 1: groep en soort foto ---------- */
-const SC = { dest: null, mode: null, src: 'cam', grid: null, clues: [], name: '' };
+const SC = { dest: null, mode: null, kind: 'cr', src: 'cam', grid: null, clues: [], name: '' };
 let scanBusy = false, bgMode = false, wakeLock = null, ctl = null, lastScan = null;
 
 export async function openScan(code) {
@@ -230,6 +230,10 @@ function renderStart() {
   const chips = el('div', 'chips');
   for (const g of A.groups()) { const b = el('button', 'btn' + (SC.dest === g.code ? ' on' : ''), g.name); b.type = 'button'; b.onclick = () => { SC.dest = g.code; renderStart(); }; chips.appendChild(b); }
   box.appendChild(chips);
+  box.appendChild(el('p', 'note', 'Soort puzzel'));
+  const kinds = el('div', 'seg');
+  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel']]) { const b = el('button', SC.kind === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.kind = v; renderStart(); }; kinds.appendChild(b); }
+  box.appendChild(kinds); box.appendChild(document.createElement('br'));
   const seg = el('div', 'seg');
   for (const [v, l] of [['cam', 'Camera'], ['gal', 'Uit galerij']]) { const b = el('button', SC.src === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.src = v; renderStart(); }; seg.appendChild(b); }
   box.appendChild(seg);
@@ -243,8 +247,8 @@ function renderStart() {
     };
     big.appendChild(b);
   };
-  mk('one', 'Eén foto', 'Rooster en omschrijvingen staan op dezelfde foto');
-  mk('sep', 'Aparte foto\'s', 'Eerst het rooster, daarna de omschrijvingen');
+  if (SC.kind === 'zw') mk('zw', 'Foto van de puzzel', 'De omschrijvingen staan in de vakjes. Fotografeer recht van boven, met goed licht.');
+  else { mk('one', 'Eén foto', 'Rooster en omschrijvingen staan op dezelfde foto'); mk('sep', 'Aparte foto\'s', 'Eerst het rooster, daarna de omschrijvingen'); }
   box.appendChild(big);
   box.appendChild(el('p', 'note', 'De foto\'s worden alleen gebruikt om de puzzel te lezen en niet bewaard.' + (SC.limit ? ' Vandaag nog ' + SC.left + ' van ' + SC.limit + ' leesstappen (een puzzel kost er meestal 4 tot 7).' : '')));
   ui.btns([['Annuleren', quit]]);
@@ -261,7 +265,10 @@ function renderReview() {
   };
   const cropIt = async (ph, title, setBox) => { box.hidden = true; ui.btns([]); const r = await pickBox(ph.img, title, 'Sleep een kader en versleep de randen om het aan te passen. Hoe strakker, hoe scherper Claude leest.'); box.hidden = false; if (r !== false) await setBox(r); renderReview(); };
   const retake = async apply => { const f = await pickFile(SC.src === 'cam'); if (!f) return; try { apply(await photoFrom(f)); } catch (e) {} renderReview(); };
-  if (SC.mode === 'one') {
+  if (SC.mode === 'zw') {
+    const ph = SC.grid;
+    card('Zweedse puzzel', ph, [[ph.box ? 'Kader ✓' : 'Kader', () => cropIt(ph, 'Kader om de puzzel', async r => { ph.box = r; ph.thumb = await thumbOf(ph, r); })], ['Andere foto', () => retake(p => { SC.grid = p; })]]);
+  } else if (SC.mode === 'one') {
     const ph = SC.grid, cl = SC.clues[0];
     card('Rooster + omschrijvingen', ph, [
       [ph.box ? 'Kader rooster ✓' : 'Kader rooster', () => cropIt(ph, 'Kader om het rooster', async r => { ph.box = r; })],
@@ -277,7 +284,7 @@ function renderReview() {
   box.appendChild(grid);
   const lab = el('label', 'note'); lab.style.cssText = 'display:grid;gap:4px;margin-top:12px'; lab.append('Naam van de puzzel (optioneel)');
   const inp = el('input', 'txt'); inp.id = 'scName'; inp.maxLength = 100; inp.placeholder = 'Bijv. Crypto zaterdag'; inp.value = SC.name; inp.oninput = () => { SC.name = inp.value; }; lab.appendChild(inp); box.appendChild(lab);
-  const ready = SC.grid && SC.clues.length;
+  const ready = SC.grid && (SC.mode === 'zw' || SC.clues.length);
   box.appendChild(el('p', 'note', ready ? 'Kaders zijn optioneel: zonder kader gebruikt Claude de hele foto.' : 'Maak nog een foto van de omschrijvingen.'));
   const bs = ui.btns([['Puzzel lezen', startRead, true], ['Opnieuw beginnen', () => { SC.mode = null; renderStart(); }], ['Annuleren', quit]]); bs[0].disabled = !ready;
 }
@@ -285,7 +292,7 @@ async function startRead() {
   try { const l = A.local(); l.lastDest = SC.dest; A.saveLocal(); } catch (e) {}
   $('#scUI').textContent = '';
   const clueParts = []; for (const c of SC.clues) clueParts.push(await crop(c.img, c.box, 2400, .88));
-  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim() });
+  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim(), kind: SC.mode === 'zw' ? 'zw' : 'cr' });
 }
 
 /* ---------- op de achtergrond en tussentijds bewaren ---------- */
@@ -325,11 +332,96 @@ export function offerResume() {
   }, ['Weggooien', () => { clearScan(); bgBar(null); }]);
 }
 
+/* ---------- Zweedse puzzel lezen ---------- */
+const ZW_PROMPT = `These images show a Dutch "Zweedse puzzel" (an arrow-word puzzle). The clues are printed inside cells of the grid. Next to each clue a small arrow points to the cell where its answer starts and shows the direction of the answer.
+Image 1 is the whole puzzle. Images 2 to 5 are enlarged, overlapping quarters of it (top-left, top-right, bottom-left, bottom-right): use them to read the small clue text and arrows. Rows and columns are numbered from 1, starting at the top-left cell of the whole grid in image 1.
+
+Output this, and nothing else:
+SIZE <rows> <cols>
+then exactly <rows> lines "R<row>: " followed by exactly <cols> characters, one per cell:
+  K = clue cell (holds one or two clues), . = white answer cell, # = any other cell (black, picture, outside the grid).
+then one line per clue:
+K|<row>|<col>|<start>|<dir>|<clue text>
+  <row>|<col> = the clue cell. <start> = where the answer starts, seen from the clue cell: R (the cell to the right), D (the cell below), L (left) or U (above).
+  <dir> = A if the answer runs to the right, V if it runs down.
+  Usual arrows: pointing right = R|A, pointing down = D|V, right and then bending down = R|V, down and then bending right = D|A.
+  A cell with two clues (split by a line) gives two lines, the upper clue first.
+then, only if the puzzle has numbered or marked cells that together form a solution word or sentence, one line per such cell:
+S|<row>|<col>|<number>
+Copy the clue text exactly, in Dutch. Join words that are split over lines, and join hyphenated word parts. Do not solve the puzzle and do not add comments.`;
+export function parseZw(t) {
+  const rows = [], clues = [], sol = {};
+  for (const raw of String(t).split('\n')) {
+    const l = raw.trim(); let m;
+    if ((m = l.match(/^R?\d+\s*[:|]\s*([Kk.#\s]+)$/))) { const row = m[1].replace(/\s/g, '').toUpperCase(); if (row.length >= 3) rows.push(row); }
+    else if ((m = l.match(/^K\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*([RDLU])\s*\|\s*([AVH])\s*\|\s*(.+)$/i))) clues.push({ r: +m[1] - 1, c: +m[2] - 1, s: m[3].toUpperCase(), d: m[4].toUpperCase() === 'V' ? 'd' : 'a', t: m[5].trim() });
+    else if ((m = l.match(/^S\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)/i))) sol[(+m[1] - 1) + ',' + (+m[2] - 1)] = +m[3];
+  }
+  if (rows.length < 3 || !clues.length) throw new Error('Zweedse puzzel niet herkend');
+  const C = Math.max(...rows.map(x => x.length)), krows = rows.map(x => x.padEnd(C, '#'));
+  const zw = clues.filter(z => z.r >= 0 && z.c >= 0).map(z => ({ r: z.r, c: z.c, t: z.t, d: z.d, sr: z.r + (z.s === 'D' ? 1 : z.s === 'U' ? -1 : 0), sc: z.c + (z.s === 'R' ? 1 : z.s === 'L' ? -1 : 0) }));
+  for (const k of Object.keys(sol)) { const [r, c] = k.split(',').map(Number); if (!krows[r] || krows[r][c] !== '.') delete sol[k]; }
+  return { krows, grid: krows.map(x => x.replace(/K/g, '#')), zw, sol };
+}
+export function checkZw(Z) {
+  const probs = [], R = Z.grid.length, C = Z.grid[0].length;
+  const white = (r, c) => r >= 0 && c >= 0 && r < R && c < C && Z.grid[r][c] === '.';
+  const cov = new Set(), used = new Set();
+  for (const z of Z.zw) {
+    used.add(z.r + ',' + z.c);
+    if ((Z.krows[z.r] || '')[z.c] !== 'K') probs.push('Clue "' + z.t + '" is at row ' + (z.r + 1) + ', column ' + (z.c + 1) + ', but that cell is not a K in your grid.');
+    if (!white(z.sr, z.sc)) { probs.push('Clue "' + z.t + '" (row ' + (z.r + 1) + ', column ' + (z.c + 1) + ') would start at row ' + (z.sr + 1) + ', column ' + (z.sc + 1) + ', which is not a white cell.'); continue; }
+    let r = z.sr, c = z.sc, n = 0; while (white(r, c)) { cov.add(r + ',' + c); n++; if (z.d === 'a') c++; else r++; }
+    if (n < 2) probs.push('Clue "' + z.t + '" (row ' + (z.r + 1) + ', column ' + (z.c + 1) + ') has an answer of only ' + n + ' cell.');
+  }
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    if (white(r, c) && !cov.has(r + ',' + c)) probs.push('The white cell at row ' + (r + 1) + ', column ' + (c + 1) + ' is not part of any answer.');
+    if (Z.krows[r][c] === 'K' && !used.has(r + ',' + c)) probs.push('The K cell at row ' + (r + 1) + ', column ' + (c + 1) + ' has no clue line.');
+  }
+  return { score: probs.length, problems: probs };
+}
+function zwText(Z) {
+  const L = ['SIZE ' + Z.krows.length + ' ' + Z.krows[0].length, ...Z.krows.map((x, i) => 'R' + (i + 1) + ': ' + x)];
+  for (const z of Z.zw) { const s = z.sr > z.r ? 'D' : z.sr < z.r ? 'U' : z.sc > z.c ? 'R' : 'L'; L.push('K|' + (z.r + 1) + '|' + (z.c + 1) + '|' + s + '|' + (z.d === 'd' ? 'V' : 'A') + '|' + z.t); }
+  for (const [k, n] of Object.entries(Z.sol)) { const [r, c] = k.split(',').map(Number); L.push('S|' + (r + 1) + '|' + (c + 1) + '|' + n); }
+  return L.join('\n');
+}
+async function zwImages(img, box) {
+  const b = box || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  const out = [(await crop(img, b, 2400, .9)).blob];
+  const tw = b.w * 0.56, th = b.h * 0.56;
+  for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) out.push((await crop(img, { x: b.x + fx * (b.w - tw), y: b.y + fy * (b.h - th), w: tw, h: th }, 1800, .9)).blob);
+  return out;
+}
+async function readZw(img, box, opt, say, st) {
+  const imgs = await zwImages(img, box);
+  say('Puzzel lezen', 'nadenken…');
+  const count = ({ text }) => { const n = (text.match(/^K\|/gm) || []).length; say('Puzzel lezen', n ? n + ' omschrijvingen' : (text.match(/^R\d+:/gm) || []).length + ' rijen'); };
+  let r = await sample(ZW_PROMPT, opt(imgs, count)), txt = r.text;
+  for (let i = 0; i < 3 && r.truncated; i++) {
+    say('Puzzel lezen (vervolg)', '');
+    r = await sample([{ role: 'user', content: ZW_PROMPT }, { role: 'assistant', content: txt }, { role: 'user', content: 'Your answer was cut off. Continue exactly after the last complete line, in the same format, without repeating earlier lines.' }], opt(imgs));
+    txt += '\n' + r.text;
+  }
+  let Z = parseZw(txt), chk = checkZw(Z);
+  if (chk.score > 0) {
+    say('Puzzel controleren', chk.problems.length + ' punten kloppen niet');
+    try {
+      const rp = ZW_PROMPT + '\n\nYou already transcribed this puzzle once:\n' + zwText(Z) + '\n\nChecking it gives these problems:\n' + chk.problems.slice(0, 60).map(x => '- ' + x).join('\n') + '\n\nLook at the images again and output the complete corrected transcription in the same format.';
+      const r2 = await sample(rp, opt(imgs, count)); const Z2 = parseZw(r2.text), c2 = checkZw(Z2);
+      if (c2.score < chk.score) { Z = Z2; chk = c2; }
+    } catch (e) { if (e.name === 'AbortError' || e.code === 'quota') throw e; }
+  }
+  const cl = { a: {}, d: {} }; Z.zw.forEach((z, i) => { cl[z.d][String(i + 1)] = z.t; });
+  const title = (st.name || ('Zweedse puzzel ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100);
+  return { type: 'zw', title, grid: Z.grid, zw: Z.zw, sol: Z.sol, cl };
+}
+
 /* ---------- stap 3: lezen ---------- */
 async function readPuzzle(gImg, gBox, clueParts, dest, st) {
   st = st || {}; lastScan = { gImg, gBox, clueParts, dest, st };
   open(); ui.hideFrame(); $('#scUI').textContent = '';
-  const gridCrop = await crop(gImg, gBox, 2400, .92);
+  const gridCrop = st.kind === 'zw' ? null : await crop(gImg, gBox, 2400, .92);
   ctl = new AbortController(); scanBusy = true; keepAwake(true);
   let phase = 'Omschrijvingen lezen', detail = '';
   const upd = () => {
@@ -339,6 +431,9 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
   upd(); ui.btns([['Verder op de achtergrond', () => { bgMode = true; close(); upd(); }, true], ['Annuleren', () => { ctl.abort(); close(); }]]);
   try {
     const opt = (imgs, on) => ({ images: imgs, signal: ctl.signal, onText: on });
+    let p;
+    if (st.kind === 'zw') p = await readZw(gImg, gBox, opt, (a, b) => { phase = a; detail = b || ''; upd(); }, st);
+    else {
     const clueImgs = clueParts.map(x => x.blob);
     if (!st.C) {
       let c = await sample(CLUE_PROMPT, opt(clueImgs, ({ text }) => { const n = (text.match(/^[HV]\|/gm) || []).length; if (n) { detail = n + ' gevonden'; upd(); } }));
@@ -375,7 +470,8 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
       }
       st.missDone = true;
     }
-    const p = makePuzzle(C, grid, st);
+    p = makePuzzle(C, grid, st);
+    }
     phase = 'Opslaan'; detail = ''; upd();
     scanBusy = false; keepAwake(false); lastScan = null; clearScan();
     if (bgMode) {
