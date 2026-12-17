@@ -223,7 +223,7 @@ function renderGroup() {
   box.appendChild(top);
   const info = document.createElement('p'); info.className = 'note';
   const names = g.members.map(m => (g.names && g.names[m]) || 'Iemand');
-  info.textContent = g.members.length + ' ' + (g.members.length === 1 ? 'lid' : 'leden') + ': ' + names.join(', ') + '.';
+  info.textContent = g.members.length + ' van ' + MAX_MEMBERS + ' leden: ' + names.join(', ') + '.' + (g.members.length >= MAX_MEMBERS ? ' De groep is vol.' : '');
   box.appendChild(info);
   const h = document.createElement('h3'); h.textContent = 'Puzzels'; box.appendChild(h);
   const ul = document.createElement('ul'); ul.className = 'lst';
@@ -268,7 +268,7 @@ function form(box, label, ph, ok, f) {
 }
 function flash(t) { const f = $('#gForm'); let n = f.querySelector('.note'); if (!n) { n = document.createElement('p'); n.className = 'note'; n.style.flexBasis = '100%'; f.appendChild(n); } n.textContent = t; }
 $('#bNewG').onclick = () => form($('#gForm'), 'Naam van de groep', 'Bijv. Familie of Puzzelclub', 'Maken', async v => { try { const code = await createGroup(v); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash('Groep maken lukte niet.'); } });
-$('#bJoinG').onclick = () => form($('#gForm'), 'Groepscode', '10 tekens', 'Lid worden', async v => { const code = v.trim().toLowerCase().replace(/[^a-z0-9]/g, ''); const name = code.length === 10 ? await groupInfo(code) : null; if (!name) { flash('Geen groep gevonden met die code.'); return; } try { await joinGroup(code); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash('Lid worden lukte niet.'); } });
+$('#bJoinG').onclick = () => form($('#gForm'), 'Groepscode', '10 tekens', 'Lid worden', async v => { const code = v.trim().toLowerCase().replace(/[^a-z0-9]/g, ''); const name = code.length === 10 ? await groupInfo(code) : null; if (!name) { flash('Geen groep gevonden met die code.'); return; } try { await joinGroup(code); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash(e.code === 'vol' ? FULL_MSG : 'Lid worden lukte niet.'); } });
 $('#tPuz').onclick = () => go('#puzzels'); $('#tGrp').onclick = () => go('#groepen');
 $('#tAdd').onclick = () => openAdd(null); $('#bAddL').onclick = () => openAdd(null);
 $('#bRename').onclick = () => go('#naam');
@@ -280,11 +280,14 @@ async function createGroup(name) {
   await setDoc(gref(code), { name, by: uid, created: Date.now(), members: [uid], names: { [uid]: local.name } });
   return code;
 }
+const MAX_MEMBERS = 5; // kleine groepen: samen met familie of vrienden puzzelen
 async function groupInfo(code) { try { const s = await getDoc(gref(code)); return s.exists() ? String(s.data().name || 'Groep') : null; } catch (e) { return null; } }
+async function groupFull(code) { try { const s = await getDoc(gref(code)); const m = s.exists() && Array.isArray(s.data().members) ? s.data().members : []; return !m.includes(uid) && m.length >= MAX_MEMBERS; } catch (e) { return false; } }
+const FULL_MSG = 'Deze groep is vol: een groep heeft maximaal ' + MAX_MEMBERS + ' leden.';
 async function joinGroup(code) {
   const s = await getDoc(gref(code)); if (!s.exists()) throw new Error('bestaat niet');
   const d = s.data(); const members = Array.isArray(d.members) ? d.members.slice() : [];
-  if (!members.includes(uid)) members.push(uid);
+  if (!members.includes(uid)) { if (members.length >= MAX_MEMBERS) { const e = new Error('vol'); e.code = 'vol'; throw e; } members.push(uid); }
   await updateDoc(gref(code), { members, names: { ...(d.names || {}), [uid]: local.name } });
 }
 async function leaveGroup(code) {
@@ -307,8 +310,9 @@ async function askJoin(code) {
   $('#bJoinNo').onclick = () => { m.hidden = true; go('#menu'); };
   const name = await groupInfo(code);
   if (!name) { t.textContent = 'Deze uitnodiging hoort bij een groep die niet (meer) bestaat.'; return; }
+  if (await groupFull(code)) { t.textContent = 'Je bent uitgenodigd voor de groep "' + name + '", maar die is vol: een groep heeft maximaal ' + MAX_MEMBERS + ' leden.'; return; }
   $('#bJoinYes').hidden = false; t.textContent = 'Je bent uitgenodigd voor de groep "' + name + '". Lid worden?';
-  $('#bJoinYes').onclick = async () => { $('#bJoinYes').disabled = true; try { await joinGroup(code); m.hidden = true; waiting = true; } catch (e) { t.textContent = 'Lid worden lukte niet.'; } $('#bJoinYes').disabled = false; };
+  $('#bJoinYes').onclick = async () => { $('#bJoinYes').disabled = true; try { await joinGroup(code); m.hidden = true; waiting = true; } catch (e) { t.textContent = e.code === 'vol' ? FULL_MSG : 'Lid worden lukte niet.'; } $('#bJoinYes').disabled = false; };
 }
 let unGroups = null;
 function resetUser() {

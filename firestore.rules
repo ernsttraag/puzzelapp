@@ -27,6 +27,7 @@ service cloud.firestore {
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
           && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([uid()])
           && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0
+          && request.resource.data.members.size() <= 5
           && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([uid()]))
         ||
         // Groep verlaten: alleen jezelf weghalen.
