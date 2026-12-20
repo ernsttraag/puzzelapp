@@ -108,6 +108,16 @@ main{order:1;padding:14px 16px 24px}
 .zoombar{display:flex;justify-content:flex-end;align-items:center;gap:6px;max-width:min(100%,80dvh);margin:0 auto 8px;font-size:14px;color:var(--mute)}
 .zoombar span{min-width:3.4em;text-align:center}
 .zoombar .prog{min-width:0;text-align:start;margin-inline-end:auto;font-size:13px}
+@media(max-width:859px){ /* telefoon: teller en Woord wissen bovenaan op één regel, zoomknoppen eronder */
+.zoombar{flex-wrap:wrap;justify-content:flex-start;row-gap:6px}
+.zoombar .prog{order:0;flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoombar #bClear{order:1;white-space:nowrap}
+.zoombar::after{content:'';order:2;flex-basis:100%;height:0}
+.zoombar #bZoomFit,.zoombar #bZoomOut,.zoombar #zLbl,.zoombar #bZoomIn{order:3}
+.zoombar #bZoomOut{margin-inline-start:auto}
+.zoombar #bZoomFit:not([hidden])+#bZoomOut{margin-inline-start:0}
+.zoombar #bZoomFit{margin-inline-start:auto}
+}
 #bClear{margin-inline-start:10px;font-size:14px;font-weight:600;width:auto;padding-inline:12px}
 @media(min-width:860px){
 .app main{display:flex;flex-direction:column;overflow:hidden;padding:10px 16px}
