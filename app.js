@@ -37,6 +37,10 @@ function computeSlots(g) {
 }
 /* Zweedse puzzel: de omschrijvingen staan in vakjes van het rooster; elke omschrijving wijst naar het vakje waar het antwoord begint */
 const isZw = p => !!p && p.type === 'zw';
+/* Codekraker: elk wit vakje heeft een cijfer; hetzelfde cijfer is overal dezelfde letter */
+const isCd = p => !!p && p.type === 'cd';
+const cdNum = (r, c) => (P.num || {})[r + ',' + c] || 0;
+function cdGivenCells(p) { const out = {}; for (const [k, n] of Object.entries(p.num || {})) if (p.given && p.given[n]) out[k.replace(',', '_')] = p.given[n]; return out; }
 function zwCl(zw) { const cl = { a: {}, d: {} }; zw.forEach((z, i) => { cl[z.d][String(i + 1)] = z.t; }); return cl; }
 function zwSlots(p) {
   return p.zw.map((z, i) => {
@@ -52,15 +56,15 @@ function zwArrow(s) {
   if (dr === 1 && dc === 0) return s.dir === 'd' ? '↓' : '↳';
   return s.dir === 'a' ? '→' : '↓';
 }
-const slotName = s => isZw(P) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
-const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}) });
-const clueOf = s => (P.cl[s.dir] || {})[s.num] || '';
+const slotName = s => (isZw(P) || isCd(P)) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}), ...(isCd(p) ? { type: 'cd', num: p.num, given: p.given || {} } : {}) });
+const clueOf = s => isCd(P) ? s.cells.map(([r, c]) => fill(r, c) || cdNum(r, c)).join(' · ') : (P.cl[s.dir] || {})[s.num] || '';
 function enumLen(t) { const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/); if (!m) return 0; return (m[1].match(/\d+/g) || []).reduce((a, b) => a + +b, 0); }
 const bad = s => { const L = enumLen(clueOf(s)); return L > 0 && L !== s.cells.length; };
 function looseClues() { const out = []; for (const d of ['a', 'd']) { const have = new Set(slots.filter(s => s.dir === d).map(s => s.num)); for (const n in P.cl[d] || {}) if (!have.has(n) && P.cl[d][n]) out.push({ dir: d, num: n, text: P.cl[d][n] }); } return out.sort((x, y) => x.num - y.num); }
 const slotAt = (r, c, d) => slots.find(s => s.dir === d && s.cells.some(([a, b]) => a === r && b === c));
 const startsAt = (r, c) => slots.filter(s => s.r === r && s.c === c);
-const fill = (r, c) => P.fills[r + ',' + c] || '';
+const fill = (r, c) => P.fills[r + ',' + c] || (isCd(P) && (P.given || {})[cdNum(r, c)]) || '';
 function demo() {
   const p = { id: 'demo', title: 'Voorbeeldpuzzel', demo: true, grid: DEMO_GRID.slice(), cl: { a: {}, d: {} }, fills: {} };
   let ia = 0, id = 0; for (const s of computeSlots(p.grid)) { const t = s.dir === 'a' ? DEMO_A[ia++] : DEMO_D[id++]; p.cl[s.dir][s.num] = (t || '') + ' (' + s.cells.length + ')'; }
@@ -77,6 +81,11 @@ function cleanPuzzle(d) {
     out.sol = {}; for (const [k, v] of Object.entries(d.sol || {})) if (/^\d+,\d+$/.test(k) && +v > 0) out.sol[k] = +v | 0;
     out.cl = zwCl(out.zw);
   }
+  if (d.type === 'cd' && d.num && typeof d.num === 'object') {
+    out.type = 'cd'; out.cl = { a: {}, d: {} }; out.num = {}; out.given = {};
+    for (const [k, v] of Object.entries(d.num)) if (/^\d+,\d+$/.test(k) && +v > 0 && +v < 100) out.num[k] = +v | 0;
+    for (const [n, v] of Object.entries(d.given || {})) if (+n > 0 && /^[A-Z]$/.test(String(v).toUpperCase())) out.given[+n] = String(v).toUpperCase();
+  }
   return out;
 }
 
@@ -91,6 +100,14 @@ function metaChanged() {
   metaDirty = true; clearTimeout(metaT); const code = P.group, id = P.id, body = pdoc(P);
   metaT = setTimeout(async () => { try { await updateDoc(pref(code, id), body); } catch (e) { writeFailed(e); } metaDirty = false; }, 700);
 }
+function setCell(r, c, v) { // codekraker: zet de letter in alle vakjes met hetzelfde cijfer
+  if (!isCd(P)) { setFill(r + ',' + c, v); return; }
+  const n = cdNum(r, c); if (!n || (P.given || {})[n]) return;
+  const upd = {};
+  for (const [k, m] of Object.entries(P.num)) if (m === n) { if (v) P.fills[k] = v; else delete P.fills[k]; upd[k.replace(',', '_')] = v || deleteField(); }
+  if (!P.demo) setDoc(fref(P.group, P.id), { cells: upd }, { merge: true }).catch(writeFailed);
+}
+const locked = (r, c) => isCd(P) && !!(P.given || {})[cdNum(r, c)];
 function setFill(k, v) {
   if (v) P.fills[k] = v; else delete P.fills[k];
   if (P.demo) return;
@@ -366,7 +383,7 @@ function watchSpace(code) {
     sp.ready = true;
     if (P && !P.demo && P.group === code) {
       const d = sp.list.find(x => x.id === P.id);
-      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } load(P, true); } }
+      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null, d.num || null, d.given || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null, P.num || null, P.given || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } if (isCd(d)) { P.type = 'cd'; P.num = d.num; P.given = d.given; } load(P, true); } }
       else if (!d && VIEW === 'puzzle') go(backTo || '#menu');
     }
     refresh();
@@ -419,8 +436,8 @@ async function addEmpty(code, btn) {
 async function addPuzzle(p, code, stay) {
   const id = 'p' + Date.now();
   await setDoc(pref(code, id), { ...pdoc(p), created: Date.now(), by: uid });
-  await setDoc(fref(code, id), { cells: {} });
-  const full = { ...p, id, group: code, created: Date.now(), fills: {} };
+  await setDoc(fref(code, id), { cells: isCd(p) ? cdGivenCells(p) : {} });
+  const full = { ...p, id, group: code, created: Date.now(), fills: isCd(p) ? Object.fromEntries(Object.entries(cdGivenCells(p)).map(([k, v]) => [k.replace('_', ','), v])) : {} };
   if (!stay) openAdded(full);
   return full;
 }
@@ -449,6 +466,7 @@ function load(p, keepCursor) {
 function openPuzzle(p) { if (!P || P.id !== p.id || P.group !== p.group) load({ ...p, fills: {} }); show('puzzle'); }
 function subtitle() {
   if (P.demo) return 'Voorbeeldpuzzel';
+  if (isCd(P)) return groupName(P.group) + ' · Codekraker · ' + P.grid.length + ' × ' + P.grid[0].length;
   if (isZw(P)) return groupName(P.group) + ' · Zweedse puzzel · ' + P.grid.length + ' × ' + P.grid[0].length + ' · ' + slots.length + ' omschrijvingen';
   const tot = Object.values(P.cl.a).filter(Boolean).length + Object.values(P.cl.d).filter(Boolean).length;
   const ok = slots.filter(s => clueOf(s) && !bad(s)).length;
@@ -459,8 +477,8 @@ function renderGrid() {
   const g = P.grid, el = $('#grid'); el.style.setProperty('--c', cols(g));
   const nums = {}, wrong = new Set();
   const sg = new Set();
-  const zw = isZw(P), zc = {};
-  for (const s of slots) { const k = s.r + ',' + s.c; if (!zw && !nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); if (zw) (zc[s.zr + ',' + s.zc] = zc[s.zr + ',' + s.zc] || []).push(s); }
+  const zw = isZw(P), cd = isCd(P), zc = {};
+  for (const s of slots) { const k = s.r + ',' + s.c; if (!zw && !cd && !nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); if (zw) (zc[s.zr + ',' + s.zc] = zc[s.zr + ',' + s.zc] || []).push(s); }
   const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
   const sol = (zw && P.sol) || {};
   let h = '';
@@ -468,6 +486,7 @@ function renderGrid() {
     const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
     if (b && zc[k]) { h += '<div class="cell zc" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + zc[k].map(s => '<div' + (s === act ? ' class="on"' : '') + '>' + esc(clueOf(s)) + '<em>' + zwArrow(s) + '</em></div>').join('') + '</div>'; continue; }
     if (!b && sol[k]) cl += ' so';
+    if (cd && !b) { nums[k] = cdNum(r, c) || ''; if (locked(r, c)) cl += ' gv'; }
     if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
     if (sg.has(k)) cl += ' sg';
     if (!b && fill(r, c).length > 1) cl += ' ij';
@@ -477,13 +496,23 @@ function renderGrid() {
 }
 function renderSol() {
   const bx = $('#solbar'); if (!bx) return;
+  if (isCd(P)) {
+    const max = Math.max(0, ...Object.values(P.num || {})), map = {}, used = {};
+    for (const [k, n] of Object.entries(P.num || {})) { const v = P.fills[k] || (P.given || {})[n]; if (v) map[n] = v; }
+    for (const v of Object.values(map)) used[v] = (used[v] || 0) + 1;
+    const an = cdNum(cur.r, cur.c);
+    let h = '<div class="ctab">';
+    for (let n = 1; n <= max; n++) h += '<span data-n="' + n + '" class="' + ((P.given || {})[n] ? 'gv' : '') + (n === an ? ' on' : '') + (map[n] && used[map[n]] > 1 ? ' dup' : '') + '"><i>' + n + '</i>' + esc(map[n] || '') + '</span>';
+    h += '</div><div class="abc">' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(ch => '<span' + (used[ch] ? ' class="x"' : '') + '>' + ch + '</span>').join('') + '</div>';
+    bx.innerHTML = h; bx.hidden = false; return;
+  }
   const list = isZw(P) && P.sol ? Object.entries(P.sol).sort((a, b) => a[1] - b[1]) : [];
   bx.hidden = !list.length; if (!list.length) { bx.textContent = ''; return; }
   bx.innerHTML = '<b>Oplossing</b>' + list.map(([k, n]) => { const [r, c] = k.split(',').map(Number); return '<span data-r="' + r + '" data-c="' + c + '"><i>' + n + '</i>' + esc(fill(r, c)) + '</span>'; }).join('');
 }
 function renderClues() {
   const box = $('#clues'); box.innerHTML = '';
-  const noList = isZw(P) && !edit; // Zweedse puzzel: omschrijvingen staan al in het rooster en in de balk
+  const noList = (isZw(P) && !edit) || isCd(P); // Zweedse puzzel: omschrijvingen staan al in het rooster en in de balk
   if (box.hidden !== noList) { box.hidden = noList; box.parentElement.classList.toggle('nolist', noList); requestAnimationFrame(() => applyZoom(zoom)); } if (noList) return;
   const act = edit ? null : slotAt(cur.r, cur.c, dir);
   if (edit && !P.demo) {
@@ -531,6 +560,7 @@ function renderBar() {
     bar.classList.add('edit'); $('#bSug').hidden = true;
     const n = slots.filter(bad).length, lo = looseClues().length;
     if (isZw(P)) { bt.textContent = 'Bewerkmodus: pas de omschrijvingen aan in de lijst. Bij een Zweedse puzzel blijven de vakjes zoals ze gescand zijn.'; return; }
+    if (isCd(P)) { bt.textContent = 'Bewerkmodus: je kunt de naam aanpassen, de puzzel verplaatsen of verwijderen. De vakjes en cijfers blijven zoals ze gescand zijn.'; return; }
     bt.textContent = 'Bewerkmodus: tik op vakjes om ze zwart of wit te maken. ' + (n || lo ? 'Rood = lengte klopt niet met de omschrijving (' + n + ' woorden' + (lo ? ', ' + lo + ' nummers ontbreken' : '') + ').' : 'Alle omschrijvingen passen.'); return;
   }
   const s = slotAt(cur.r, cur.c, dir);
@@ -650,7 +680,7 @@ $('#grid').addEventListener('click', e => {
   if (Date.now() - pinchedAt < 400) return;
   const el = e.target.closest('.cell'); if (!el) return;
   const r = +el.dataset.r, c = +el.dataset.c;
-  if (edit && isZw(P)) return;
+  if (edit && (isZw(P) || isCd(P))) return;
   if (P.grid[r][c] === '#' && isZw(P)) { // tik op een omschrijvingsvakje: kies die omschrijving (bij twee: om en om)
     const here = slots.filter(s => s.zr === r && s.zc === c);
     if (here.length) { const a = slotAt(cur.r, cur.c, dir), i = here.indexOf(a), s = here[(i + 1) % here.length]; cur = { r: s.r, c: s.c }; dir = s.dir; popFor = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; }
@@ -668,6 +698,8 @@ $('#grid').addEventListener('click', e => {
   popFor = r + ',' + c; renderAll(); sendPresence(); if (typing()) focusKb();
 });
 $('#solbar').addEventListener('click', e => {
+  const cn = e.target.closest('span[data-n]');
+  if (cn) { const n = +cn.dataset.n, hit = Object.entries(P.num || {}).find(([, m]) => m === n); if (!hit) return; const [r, c] = hit[0].split(',').map(Number); cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; } renderAll(); sendPresence(); centerCell(true); if (typing()) focusKb(); return; }
   const sp = e.target.closest('span[data-r]'); if (!sp) return; const r = +sp.dataset.r, c = +sp.dataset.c;
   cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
   popFor = null; renderAll(); sendPresence(); centerCell(true); if (typing()) focusKb();
@@ -678,8 +710,8 @@ document.addEventListener('click', e => { if (!popFor) return; const t = e.targe
 document.addEventListener('keydown', e => { if (VIEW !== 'puzzle' || edit || /^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || document.querySelector('.modal:not([hidden])')) return; handleKey(e); });
 function step(d) { const s = slotAt(cur.r, cur.c, dir); if (!s) return; const i = s.cells.findIndex(([a, b]) => a === cur.r && b === cur.c), j = i + d; if (j >= 0 && j < s.cells.length) cur = { r: s.cells[j][0], c: s.cells[j][1] }; }
 function nextSlot(d) { const i = slots.indexOf(slotAt(cur.r, cur.c, dir)); const s = slots[(i + d + slots.length) % slots.length]; if (s) { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; } }
-function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; setFill(cur.r + ',' + cur.c, ch); step(1); popFor = null; renderAll(); sendPresence(); }
-function del() { if (ro) return; const k = cur.r + ',' + cur.c; if (P.fills[k]) setFill(k, ''); else { step(-1); if (fill(cur.r, cur.c)) setFill(cur.r + ',' + cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
+function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; if (!locked(cur.r, cur.c)) setCell(cur.r, cur.c, ch); step(1); popFor = null; renderAll(); sendPresence(); }
+function del() { if (ro) return; const k = cur.r + ',' + cur.c; if (P.fills[k] && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); else { step(-1); if (fill(cur.r, cur.c) && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
 function move(dr, dc) {
   let r = cur.r + dr, c = cur.c + dc, ok = false; while (r >= 0 && c >= 0 && r < rows(P.grid) && c < cols(P.grid)) { if (P.grid[r][c] !== '#') { cur = { r, c }; ok = true; break; } r += dr; c += dc; } if (!ok) return;
   const want = dc ? 'a' : 'd'; if (slotAt(cur.r, cur.c, want)) dir = want; popFor = startsAt(cur.r, cur.c).length ? cur.r + ',' + cur.c : null; renderAll(); sendPresence(); keepVisible();
@@ -700,12 +732,13 @@ $('#bClear').onclick = async function () {
   if (ro) return;
   if (!edit) {
     const sl = slotAt(cur.r, cur.c, dir); if (!sl) return;
-    for (const [r, c] of sl.cells) if (fill(r, c)) setFill(r + ',' + c, '');
+    for (const [r, c] of sl.cells) if (fill(r, c) && !locked(r, c)) setCell(r, c, '');
     cur = { r: sl.r, c: sl.c }; renderAll(); sendPresence(); return;
   }
   if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Alles wordt gewist'; setTimeout(() => { delete this.dataset.sure; renderProg(); }, 3000); return; }
   delete this.dataset.sure;
-  P.fills = {}; if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: {} }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: {} }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
+  const keep = isCd(P) ? cdGivenCells(P) : {};
+  P.fills = Object.fromEntries(Object.entries(keep).map(([k, v]) => [k.replace('_', ','), v])); if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: keep }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: keep }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
   renderAll();
 };
 addEventListener('resize', () => { if (VIEW === 'puzzle') renderPop(); });
@@ -748,7 +781,7 @@ function renderSug() {
     if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het woord heeft ' + s.cells.length + ' vakjes'; m.append(' · ', n); }
     w.append(t, m); li.appendChild(w);
     const use = document.createElement('button'); use.type = 'button'; use.className = 'btn ico pri'; use.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>'; use.title = 'Invullen'; use.setAttribute('aria-label', 'Suggestie invullen'); use.disabled = ro || letters.length !== s.cells.length;
-    use.onclick = () => { s.cells.forEach(([r, c], i) => setFill(r + ',' + c, letters[i])); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); askClearSug(s, x.text.toUpperCase()); };
+    use.onclick = () => { s.cells.forEach(([r, c], i) => { if (!locked(r, c)) setCell(r, c, letters[i]); }); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); askClearSug(s, x.text.toUpperCase()); };
     const del = document.createElement('button'); del.type = 'button'; del.className = 'btn ico'; del.innerHTML = ICONS.Verwijder; del.title = 'Verwijder'; del.setAttribute('aria-label', 'Suggestie verwijderen'); del.disabled = ro;
     del.onclick = () => twoTap(del, 'Verwijder', () => saveSug(s, x.id, null));
     li.append(use, del); ul.appendChild(li);

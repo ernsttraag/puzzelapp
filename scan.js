@@ -232,7 +232,7 @@ function renderStart() {
   box.appendChild(chips);
   box.appendChild(el('p', 'note', 'Soort puzzel'));
   const kinds = el('div', 'seg');
-  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel']]) { const b = el('button', SC.kind === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.kind = v; renderStart(); }; kinds.appendChild(b); }
+  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel'], ['cd', 'Codekraker']]) { const b = el('button', SC.kind === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.kind = v; renderStart(); }; kinds.appendChild(b); }
   box.appendChild(kinds); box.appendChild(document.createElement('br'));
   const seg = el('div', 'seg');
   for (const [v, l] of [['cam', 'Camera'], ['gal', 'Uit galerij']]) { const b = el('button', SC.src === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.src = v; renderStart(); }; seg.appendChild(b); }
@@ -248,6 +248,7 @@ function renderStart() {
     big.appendChild(b);
   };
   if (SC.kind === 'zw') mk('zw', 'Foto van de puzzel', 'De omschrijvingen staan in de vakjes. Fotografeer recht van boven, met goed licht.');
+  else if (SC.kind === 'cd') mk('cd', 'Foto van de puzzel', 'Fotografeer het rooster en de codetabel samen, recht van boven, met goed licht.');
   else { mk('one', 'Eén foto', 'Rooster en omschrijvingen staan op dezelfde foto'); mk('sep', 'Aparte foto\'s', 'Eerst het rooster, daarna de omschrijvingen'); }
   box.appendChild(big);
   box.appendChild(el('p', 'note', 'De foto\'s worden alleen gebruikt om de puzzel te lezen en niet bewaard.' + (SC.limit ? ' Vandaag nog ' + SC.left + ' van ' + SC.limit + ' leesstappen (een puzzel kost er meestal 4 tot 7).' : '')));
@@ -265,9 +266,9 @@ function renderReview() {
   };
   const cropIt = async (ph, title, setBox) => { box.hidden = true; ui.btns([]); const r = await pickBox(ph.img, title, 'Sleep een kader en versleep de randen om het aan te passen. Hoe strakker, hoe scherper Claude leest.'); box.hidden = false; if (r !== false) await setBox(r); renderReview(); };
   const retake = async apply => { const f = await pickFile(SC.src === 'cam'); if (!f) return; try { apply(await photoFrom(f)); } catch (e) {} renderReview(); };
-  if (SC.mode === 'zw') {
+  if (SC.mode === 'zw' || SC.mode === 'cd') {
     const ph = SC.grid;
-    card('Zweedse puzzel', ph, [[ph.box ? 'Kader ✓' : 'Kader', () => cropIt(ph, 'Kader om de puzzel', async r => { ph.box = r; ph.thumb = await thumbOf(ph, r); })], ['Andere foto', () => retake(p => { SC.grid = p; })]]);
+    card(SC.mode === 'cd' ? 'Codekraker' : 'Zweedse puzzel', ph, [[ph.box ? 'Kader ✓' : 'Kader', () => cropIt(ph, 'Kader om de puzzel', async r => { ph.box = r; ph.thumb = await thumbOf(ph, r); })], ['Andere foto', () => retake(p => { SC.grid = p; })]]);
   } else if (SC.mode === 'one') {
     const ph = SC.grid, cl = SC.clues[0];
     card('Rooster + omschrijvingen', ph, [
@@ -284,7 +285,7 @@ function renderReview() {
   box.appendChild(grid);
   const lab = el('label', 'note'); lab.style.cssText = 'display:grid;gap:4px;margin-top:12px'; lab.append('Naam van de puzzel (optioneel)');
   const inp = el('input', 'txt'); inp.id = 'scName'; inp.maxLength = 100; inp.placeholder = 'Bijv. Crypto zaterdag'; inp.value = SC.name; inp.oninput = () => { SC.name = inp.value; }; lab.appendChild(inp); box.appendChild(lab);
-  const ready = SC.grid && (SC.mode === 'zw' || SC.clues.length);
+  const ready = SC.grid && (SC.mode === 'zw' || SC.mode === 'cd' || SC.clues.length);
   box.appendChild(el('p', 'note', ready ? 'Kaders zijn optioneel: zonder kader gebruikt Claude de hele foto.' : 'Maak nog een foto van de omschrijvingen.'));
   const bs = ui.btns([['Puzzel lezen', startRead, true], ['Opnieuw beginnen', () => { SC.mode = null; renderStart(); }], ['Annuleren', quit]]); bs[0].disabled = !ready;
 }
@@ -292,7 +293,7 @@ async function startRead() {
   try { const l = A.local(); l.lastDest = SC.dest; A.saveLocal(); } catch (e) {}
   $('#scUI').textContent = '';
   const clueParts = []; for (const c of SC.clues) clueParts.push(await crop(c.img, c.box, 2400, .88));
-  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim(), kind: SC.mode === 'zw' ? 'zw' : 'cr' });
+  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim(), kind: SC.mode === 'zw' || SC.mode === 'cd' ? SC.mode : 'cr' });
 }
 
 /* ---------- op de achtergrond en tussentijds bewaren ---------- */
@@ -417,11 +418,77 @@ async function readZw(img, box, opt, say, st) {
   return { type: 'zw', title, grid: Z.grid, zw: Z.zw, sol: Z.sol, cl };
 }
 
+/* ---------- codekraker lezen ---------- */
+const CD_PROMPT = `These images show a Dutch "codekraker" (a codeword puzzle): a crossword grid without clues, in which every white cell holds a small printed number. Cells with the same number hold the same letter. Often a few letters are already given, printed in the grid and/or in a code table (a row of numbered boxes) next to or under the grid.
+Image 1 is the whole puzzle. Images 2 to 5 are enlarged, overlapping quarters of it (top-left, top-right, bottom-left, bottom-right): use them to read the small numbers. Rows and columns are numbered from 1, starting at the top-left cell of the grid in image 1. The code table is not part of the grid.
+
+Output this, and nothing else:
+SIZE <rows> <cols>
+then exactly <rows> lines "R<row>: " followed by exactly <cols> tokens separated by single spaces, one per cell:
+  # = a black cell or a position outside the grid; otherwise the number printed in the cell. If a letter is printed in that cell too, write it directly after the number, e.g. 12E.
+then one line per letter that is given in the code table:
+G|<number>|<letter>
+Read every number carefully: the same number must always mean the same letter. Do not solve the puzzle and do not add comments.`;
+export function parseCd(t) {
+  const rows = [], given = {};
+  for (const raw of String(t).split('\n')) {
+    const l = raw.trim(); let m;
+    if ((m = l.match(/^R?\d+\s*:\s*(.+)$/)) && /^[#\d\sA-Za-z]+$/.test(m[1])) rows.push(m[1].trim().split(/\s+/));
+    else if ((m = l.match(/^G\s*\|\s*(\d+)\s*\|\s*([A-Za-z])/))) given[+m[1]] = m[2].toUpperCase();
+  }
+  if (rows.length < 3) throw new Error('codekraker niet herkend');
+  const C = Math.max(...rows.map(x => x.length)), grid = [], num = {};
+  rows.forEach((toks, r) => {
+    let line = '';
+    for (let c = 0; c < C; c++) {
+      const m = (toks[c] || '#').match(/^(\d+)([A-Za-z])?$/);
+      if (!m || +m[1] < 1 || +m[1] > 99) { line += '#'; continue; }
+      line += '.'; num[r + ',' + c] = +m[1]; if (m[2] && !given[+m[1]]) given[+m[1]] = m[2].toUpperCase();
+    }
+    grid.push(line);
+  });
+  return { grid, num, given, widths: rows.map(x => x.length), C };
+}
+export function checkCd(Z) {
+  const probs = [], seen = new Set(Object.values(Z.num)), max = Math.max(0, ...seen);
+  Z.widths.forEach((w, i) => { if (w !== Z.C) probs.push('Row ' + (i + 1) + ' has ' + w + ' cells, but the grid is ' + Z.C + ' wide.'); });
+  for (let n = 1; n <= max; n++) if (!seen.has(n)) probs.push('Number ' + n + ' does not appear in the grid.');
+  if (max > 26) probs.push('The highest number is ' + max + ', but a codekraker uses at most 26 numbers.');
+  const byL = {}; for (const [n, l] of Object.entries(Z.given)) (byL[l] = byL[l] || []).push(n);
+  for (const [l, ns] of Object.entries(byL)) if (ns.length > 1) probs.push('Letter ' + l + ' is given for numbers ' + ns.join(' and ') + '.');
+  const R = Z.grid.length, white = (r, c) => r >= 0 && c >= 0 && r < R && c < Z.C && Z.grid[r][c] === '.';
+  for (let r = 0; r < R; r++) for (let c = 0; c < Z.C; c++) if (white(r, c) && !white(r, c - 1) && !white(r, c + 1) && !white(r - 1, c) && !white(r + 1, c)) probs.push('The white cell at row ' + (r + 1) + ', column ' + (c + 1) + ' has no white neighbour.');
+  return { score: probs.length, problems: probs };
+}
+function cdText(Z) {
+  const L = ['SIZE ' + Z.grid.length + ' ' + Z.C];
+  Z.grid.forEach((row, r) => L.push('R' + (r + 1) + ': ' + row.split('').map((ch, c) => ch === '#' ? '#' : String(Z.num[r + ',' + c])).join(' ')));
+  for (const [n, l] of Object.entries(Z.given)) L.push('G|' + n + '|' + l);
+  return L.join('\n');
+}
+async function readCd(img, box, opt, say, st) {
+  const imgs = await zwImages(img, box);
+  say('Puzzel lezen', 'nadenken…');
+  const count = ({ text }) => { const n = (text.match(/^R\d+:/gm) || []).length; say('Puzzel lezen', n ? n + ' rijen' : 'nadenken…'); };
+  const r = await sample(CD_PROMPT, opt(imgs, count));
+  let Z = parseCd(r.text), chk = checkCd(Z);
+  if (chk.score > 0) {
+    say('Puzzel controleren', chk.problems.length + ' punten kloppen niet');
+    try {
+      const rp = CD_PROMPT + '\n\nYou already transcribed this puzzle once:\n' + cdText(Z) + '\n\nChecking it gives these problems:\n' + chk.problems.slice(0, 60).map(x => '- ' + x).join('\n') + '\n\nLook at the images again and output the complete corrected transcription in the same format.';
+      const r2 = await sample(rp, opt(imgs, count)); const Z2 = parseCd(r2.text), c2 = checkCd(Z2);
+      if (c2.score < chk.score) { Z = Z2; chk = c2; }
+    } catch (e) { if (e.name === 'AbortError' || e.code === 'quota') throw e; }
+  }
+  const title = (st.name || ('Codekraker ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100);
+  return { type: 'cd', title, grid: Z.grid, num: Z.num, given: Z.given, cl: { a: {}, d: {} } };
+}
+
 /* ---------- stap 3: lezen ---------- */
 async function readPuzzle(gImg, gBox, clueParts, dest, st) {
   st = st || {}; lastScan = { gImg, gBox, clueParts, dest, st };
   open(); ui.hideFrame(); $('#scUI').textContent = '';
-  const gridCrop = st.kind === 'zw' ? null : await crop(gImg, gBox, 2400, .92);
+  const gridCrop = st.kind === 'zw' || st.kind === 'cd' ? null : await crop(gImg, gBox, 2400, .92);
   ctl = new AbortController(); scanBusy = true; keepAwake(true);
   let phase = 'Omschrijvingen lezen', detail = '';
   const upd = () => {
@@ -433,6 +500,7 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
     const opt = (imgs, on) => ({ images: imgs, signal: ctl.signal, onText: on });
     let p;
     if (st.kind === 'zw') p = await readZw(gImg, gBox, opt, (a, b) => { phase = a; detail = b || ''; upd(); }, st);
+    else if (st.kind === 'cd') p = await readCd(gImg, gBox, opt, (a, b) => { phase = a; detail = b || ''; upd(); }, st);
     else {
     const clueImgs = clueParts.map(x => x.blob);
     if (!st.C) {
