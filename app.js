@@ -163,8 +163,8 @@ function show(v, arg) {
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
-  if (v === 'puzzle') { requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
-  if (v !== 'puzzle') { setKbd(false); $('#mSug').hidden = true; }
+  if (v === 'puzzle') { if (!wide()) zoom = 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
+  if (v !== 'puzzle') { setKbd(false); sugKbd = false; $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
 }
@@ -537,21 +537,7 @@ function renderBar() {
   $('#bType').disabled = ro; requestAnimationFrame(barHeight);
   const sb = $('#bSug'); sb.hidden = !s; if (s) { const n = sugList(s).length; sb.textContent = n ? 'Suggesties (' + n + ')' : 'Suggestie'; sb.classList.toggle('has', !!n); }
 }
-function renderPop() {
-  const pop = $('#pop');
-  if (edit || !popFor || popFor !== cur.r + ',' + cur.c) { pop.hidden = true; return; }
-  const st = startsAt(cur.r, cur.c); if (!st.length) { pop.hidden = true; return; }
-  pop.textContent = '';
-  for (const s of st) { const p = document.createElement('p'), b = document.createElement('b'); b.textContent = slotName(s) + ': '; p.append(b, document.createTextNode(clueOf(s) || '(geen omschrijving)')); pop.appendChild(p); }
-  for (const s of st) { const n = sugList(s).length; if (!n) continue; const b = document.createElement('button'); b.type = 'button'; b.className = 'popsg'; b.textContent = n + (n === 1 ? ' suggestie' : ' suggesties') + ' bij ' + slotName(s).toLowerCase() + ' bekijken'; b.onclick = () => { dir = s.dir; renderAll(); openSug(s); }; pop.appendChild(b); }
-  pop.hidden = false;
-  const cell = $('#grid').querySelector('[data-r="' + cur.r + '"][data-c="' + cur.c + '"]'), wr = $('#wrap'); if (!cell) return;
-  const cr = cell.getBoundingClientRect(), wb = wr.getBoundingClientRect();
-  const left = Math.max(0, Math.min(cr.left - wb.left, wb.width - pop.offsetWidth));
-  let top = cr.bottom - wb.top + 6;
-  if (top + pop.offsetHeight > wb.height && cr.top - wb.top > pop.offsetHeight + 6) top = cr.top - wb.top - pop.offsetHeight - 6;
-  pop.style.left = left + 'px'; pop.style.top = top + 'px';
-}
+function renderPop() { $('#pop').hidden = true; } // de omschrijving staat al in de balk bovenaan
 function renderProg() {
   let tot = 0, f = 0; for (let r = 0; r < rows(P.grid); r++) for (let c = 0; c < cols(P.grid); c++) if (P.grid[r][c] !== '#') { tot++; if (fill(r, c)) f++; }
   $('#prog').textContent = f + ' van ' + tot + ' vakjes ingevuld';
@@ -737,14 +723,16 @@ function cleanSug(raw) {
 }
 function sugList(s) { return Object.entries((P && P.sug && P.sug[slotKey(s)]) || {}).map(([id, x]) => ({ id, ...x })).sort((a, b) => a.t - b.t); }
 let sugSlot = null;
-function openSug(s) { sugAsking = false; sugSlot = { dir: s.dir, num: s.num }; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
+let sugKbd = false;
+function closeSug() { $('#mSug').hidden = true; if (sugKbd) { sugKbd = false; setKbd(true); } }
+function openSug(s) { sugAsking = false; sugSlot = { dir: s.dir, num: s.num }; if ($('#mSug').hidden) sugKbd = kbdOpen; setKbd(false); popFor = null; renderPop(); $('#mSug').hidden = false; $('#sugIn').value = ''; renderSug(); }
 function curSugSlot() { return sugSlot && slots.find(x => x.dir === sugSlot.dir && x.num === sugSlot.num); }
 function sugUnits(text) { // letters per vakje; in Nederlandse puzzels is IJ altijd één letter
   return String(text).toUpperCase().replace(/Ĳ/g, 'IJ').replace(/[^A-Z]/g, '').match(/IJ|[A-Z]/g) || [];
 }
 function renderSug() {
   if (sugAsking) return;
-  const s = curSugSlot(); if (!s) { $('#mSug').hidden = true; return; }
+  const s = curSugSlot(); if (!s) { closeSug(); return; }
   $('#sugH').textContent = isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
   $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
   $('#sugIn').maxLength = Math.max(s.cells.length + 6, 12); $('#sugIn').placeholder = s.cells.length + ' letters';
@@ -771,9 +759,9 @@ function askClearSug(s, word) { // na invullen: alle suggesties van dit woord op
   const li = document.createElement('li'); li.className = 'ask';
   const t = document.createElement('div'); t.textContent = word + ' is ingevuld. Wil je alle suggesties voor dit woord verwijderen?';
   const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn pri'; yes.textContent = 'Ja, verwijderen';
-  yes.onclick = () => { sugAsking = false; clearSug(s); $('#mSug').hidden = true; };
+  yes.onclick = () => { sugAsking = false; clearSug(s); closeSug(); };
   const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'Nee, laten staan';
-  no.onclick = () => { sugAsking = false; $('#mSug').hidden = true; };
+  no.onclick = () => { sugAsking = false; closeSug(); };
   const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px'; row.append(yes, no);
   li.append(t, row); ul.appendChild(li);
 }
@@ -798,7 +786,7 @@ function addSug() {
 }
 $('#bSugAdd').onclick = addSug;
 $('#sugIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addSug(); } };
-$('#bSugClose').onclick = () => { sugAsking = false; $('#mSug').hidden = true; };
+$('#bSugClose').onclick = () => { sugAsking = false; closeSug(); };
 $('#bSug').onclick = () => { const s = slotAt(cur.r, cur.c, dir); if (s) openSug(s); };
 
 /* ---------- account ---------- */

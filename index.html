@@ -102,7 +102,7 @@ main{order:1;padding:14px 16px 24px}
 .bar.edit{background:var(--hi);color:#111;font-size:15px}.bar.edit #bType{display:none}
 .wrap{position:relative;max-width:min(100%,80dvh);margin:0 auto;container-type:inline-size}
 .zoomvp{margin:0 auto;touch-action:pan-x pan-y}
-.zoomvp.zoomed{overflow:auto;max-height:max(260px,calc(100dvh - 210px - var(--kbh,0px)));border:2px solid var(--line);border-radius:6px;overscroll-behavior:contain}
+.zoomvp.zoomed{overflow:auto;max-height:max(240px,min(60dvh,calc(100dvh - 210px - var(--kbh,0px))));border:2px solid var(--line);border-radius:6px;overscroll-behavior:auto}
 .zoomvp.zoomed .wrap{max-width:none;margin:0}
 .zoomvp.zoomed{cursor:grab}.zoomvp.dragging{cursor:grabbing;user-select:none}.zoomvp.dragging .cell{cursor:grabbing}
 .zoombar{display:flex;justify-content:flex-end;align-items:center;gap:6px;max-width:min(100%,80dvh);margin:0 auto 8px;font-size:14px;color:var(--mute)}
