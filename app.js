@@ -483,6 +483,8 @@ function renderSol() {
 }
 function renderClues() {
   const box = $('#clues'); box.innerHTML = '';
+  const noList = isZw(P) && !edit; // Zweedse puzzel: omschrijvingen staan al in het rooster en in de balk
+  if (box.hidden !== noList) { box.hidden = noList; box.parentElement.classList.toggle('nolist', noList); requestAnimationFrame(() => applyZoom(zoom)); } if (noList) return;
   const act = edit ? null : slotAt(cur.r, cur.c, dir);
   if (edit && !P.demo) {
     const h = document.createElement('h2'); h.textContent = 'Naam van de puzzel'; box.appendChild(h);
