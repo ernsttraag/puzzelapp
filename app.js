@@ -181,7 +181,7 @@ function show(v, arg) {
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
   if (v === 'puzzle') { if (!wide()) zoom = 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
-  if (v !== 'puzzle') { setKbd(false); sugKbd = false; $('#mSug').hidden = true; }
+  if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
 }
@@ -492,7 +492,7 @@ function renderGrid() {
     if (!b && fill(r, c).length > 1) cl += ' ij';
     h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c))) + (sol[k] ? '<b class="sn">' + sol[k] + '</b>' : '')) + '</div>';
   }
-  el.innerHTML = h; paintOthers(); renderSol();
+  el.innerHTML = h; paintOthers(); renderSol(); syncInk();
 }
 function renderSol() {
   const bx = $('#solbar'); if (!bx) return;
@@ -609,6 +609,7 @@ const KBD_ROWS = [[...'QWERTYUIOP'], [...'ASDFGHJKL', 'IJ'], ['↔', ...'ZXCVBNM
 })();
 function setKbd(on) {
   kbdOpen = !!on && !edit && !ro && VIEW === 'puzzle';
+  if (kbdOpen && inkOn) setInk(false);
   const k = $('#kbd'); k.hidden = !kbdOpen; document.body.classList.toggle('kbo', kbdOpen);
   if (kbdOpen) { document.documentElement.style.setProperty('--kbh', k.offsetHeight + 'px'); keepVisible(); }
   else document.documentElement.style.removeProperty('--kbh');
@@ -690,13 +691,88 @@ $('#grid').addEventListener('click', e => {
     if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = buildSlots(P); metaChanged(); renderAll(); return;
   }
   if (P.grid[r][c] === '#') { popFor = null; renderPop(); return; }
+  selectCell(r, c);
+});
+function selectCell(r, c) {
   if (r === cur.r && c === cur.c) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
   else {
     cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
     const st = startsAt(r, c); if (st.length && !st.some(s => s.dir === dir)) dir = st[0].dir;
   }
   popFor = r + ',' + c; renderAll(); sendPresence(); if (typing()) focusKb();
+}
+
+/* ---------- schrijven met een pen ----------
+   Over elk wit vakje ligt een onzichtbaar tekstveld. De iPad (Krabbel) of Samsung (S Pen) zet handschrift daarin zelf om in letters.
+   Deze laag wordt niet bij elke render opnieuw gemaakt: dat zou het schrijven onderbreken. */
+let inkOn = false, inkKey = '', inkFocusAt = 0;
+const inkBox = $('#ink'), inkT = new Map(), INK_WAIT = 550;
+const inkAble = () => !!local.pen || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) >= 600);
+const inkAt = (r, c) => inkBox.querySelector('input[data-r="' + r + '"][data-c="' + c + '"]');
+function setInk(on) {
+  inkOn = !!on && !edit && !ro && VIEW === 'puzzle';
+  if (inkOn) { if (kbdOpen) setKbd(false); if (!slotAt(cur.r, cur.c, dir) && slots[0]) { cur = { r: slots[0].r, c: slots[0].c }; dir = slots[0].dir; } }
+  else if (inkBox.contains(document.activeElement)) document.activeElement.blur();
+  renderAll(); requestAnimationFrame(() => applyZoom(zoom));
+}
+function syncInk() {
+  if (inkOn && (edit || ro)) inkOn = false;
+  $('#bInk').hidden = edit || ro || !inkAble(); $('#bInk').textContent = inkOn ? 'Klaar' : 'Schrijven';
+  $('#inkbar').hidden = inkBox.hidden = !inkOn;
+  const key = inkOn ? P.id + '|' + P.grid.join('/') : '';
+  if (key === inkKey) return;
+  inkKey = key; inkT.forEach(clearTimeout); inkT.clear(); inkBox.textContent = ''; if (!inkOn) return;
+  inkBox.style.setProperty('--c', cols(P.grid));
+  for (let r = 0; r < rows(P.grid); r++) for (let c = 0; c < cols(P.grid); c++) {
+    if (P.grid[r][c] === '#') { inkBox.appendChild(document.createElement('span')); continue; }
+    const i = document.createElement('input'); i.type = 'text'; i.dataset.r = r; i.dataset.c = c; i.tabIndex = -1; i.spellcheck = false;
+    for (const [a, v] of [['autocomplete', 'off'], ['autocorrect', 'off'], ['autocapitalize', 'characters'], ['aria-label', 'Vakje rij ' + (r + 1) + ', kolom ' + (c + 1)]]) i.setAttribute(a, v);
+    inkBox.appendChild(i);
+  }
+}
+function inkUnits(t) { // herkende tekst naar letters; cijfers die op een letter lijken zijn bijna altijd die letter
+  const like = { 0: 'O', 1: 'I', 2: 'Z', 5: 'S', 6: 'G', 8: 'B', '|': 'I', '!': 'I' };
+  return sugUnits(String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[012568|!]/g, x => like[x]));
+}
+function commitInk(i) {
+  clearTimeout(inkT.get(i)); inkT.delete(i);
+  const u = inkUnits(i.value); i.value = '';
+  if (!u.length || !inkOn || !i.isConnected) return;
+  const r = +i.dataset.r, c = +i.dataset.c, here = document.activeElement === i;
+  if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+  const s = slotAt(r, c, dir), cells = s ? s.cells : [[r, c]], at = Math.max(0, cells.findIndex(([a, b]) => a === r && b === c));
+  u.slice(0, cells.length - at).forEach((ch, n) => { const [a, b] = cells[at + n]; if (!locked(a, b)) setCell(a, b, ch); });
+  // schrijft iemand intussen al in een ander vakje, dan blijft dat het actieve vakje
+  if (here || !inkBox.contains(document.activeElement)) {
+    const nx = cells[Math.min(at + u.length, cells.length - 1)]; cur = { r: nx[0], c: nx[1] };
+    if (here) { const el = inkAt(cur.r, cur.c); if (el && el !== i) el.focus({ preventScroll: true }); if (el && zoom > 1) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  }
+  popFor = null; renderAll(); sendPresence();
+}
+inkBox.addEventListener('input', e => { const i = e.target; clearTimeout(inkT.get(i)); inkT.set(i, setTimeout(() => commitInk(i), INK_WAIT)); });
+inkBox.addEventListener('focusout', e => { if (inkT.has(e.target)) commitInk(e.target); });
+inkBox.addEventListener('focusin', e => {
+  const r = +e.target.dataset.r, c = +e.target.dataset.c; if (r === cur.r && c === cur.c) return;
+  inkFocusAt = Date.now(); cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+  renderAll(); sendPresence();
 });
+inkBox.addEventListener('click', e => { if (e.target.dataset.r && Date.now() - inkFocusAt > 700 && Date.now() - pinchedAt > 400) selectCell(+e.target.dataset.r, +e.target.dataset.c); });
+inkBox.addEventListener('keydown', e => { if (e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return; e.stopPropagation(); handleKey(e); });
+// vinger en muis kiezen alleen een vakje: geen tekstveld openen, want dan verschijnt het toetsenbord van het apparaat
+let penAt = 0, tap = null;
+addEventListener('pointerdown', e => { if (e.pointerType !== 'pen') return; penAt = Date.now(); if (!local.pen) { local.pen = true; store.set(local); if (VIEW === 'puzzle' && P) syncInk(); } }, true);
+inkBox.addEventListener('mousedown', e => { if (Date.now() - penAt > 1000) e.preventDefault(); });
+inkBox.addEventListener('touchstart', e => {
+  const t = e.changedTouches[0], pen = t.touchType ? t.touchType === 'stylus' : Date.now() - penAt < 1000;
+  tap = pen || e.touches.length > 1 ? null : { x: t.clientX, y: t.clientY, el: e.target };
+}, { passive: true });
+inkBox.addEventListener('touchend', e => {
+  const t = e.changedTouches[0], q = tap; tap = null; if (!q) return;
+  if (e.cancelable) e.preventDefault();
+  if (Math.hypot(t.clientX - q.x, t.clientY - q.y) < 10 && Date.now() - pinchedAt > 400) selectCell(+q.el.dataset.r, +q.el.dataset.c);
+}, { passive: false });
+$('#bInk').onclick = () => setInk(!inkOn);
+$('#bInkDel').onclick = () => { inkT.forEach((_, i) => commitInk(i)); del(); };
 $('#solbar').addEventListener('click', e => {
   const cn = e.target.closest('span[data-n]');
   if (cn) { const n = +cn.dataset.n, hit = Object.entries(P.num || {}).find(([, m]) => m === n); if (!hit) return; const [r, c] = hit[0].split(',').map(Number); cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; } renderAll(); sendPresence(); centerCell(true); if (typing()) focusKb(); return; }
