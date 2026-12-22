@@ -780,7 +780,7 @@ function renderSug() {
     const letters = sugUnits(x.text);
     if (letters.length !== s.cells.length) { const n = document.createElement('small'); n.className = 'warn'; n.textContent = letters.length + ' letters, het woord heeft ' + s.cells.length + ' vakjes'; m.append(' · ', n); }
     w.append(t, m); li.appendChild(w);
-    const use = document.createElement('button'); use.type = 'button'; use.className = 'btn ico pri'; use.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>'; use.title = 'Invullen'; use.setAttribute('aria-label', 'Suggestie invullen'); use.disabled = ro || letters.length !== s.cells.length;
+    const use = document.createElement('button'); use.type = 'button'; use.className = 'btn pri suse'; use.textContent = 'Invullen'; use.title = 'Deze suggestie in het rooster zetten'; use.disabled = ro || letters.length !== s.cells.length;
     use.onclick = () => { s.cells.forEach(([r, c], i) => { if (!locked(r, c)) setCell(r, c, letters[i]); }); cur = { r: s.r, c: s.c }; dir = s.dir; renderAll(); askClearSug(s, x.text.toUpperCase()); };
     const del = document.createElement('button'); del.type = 'button'; del.className = 'btn ico'; del.innerHTML = ICONS.Verwijder; del.title = 'Verwijder'; del.setAttribute('aria-label', 'Suggestie verwijderen'); del.disabled = ro;
     del.onclick = () => twoTap(del, 'Verwijder', () => saveSug(s, x.id, null));
