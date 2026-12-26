@@ -694,6 +694,7 @@ $('#grid').addEventListener('click', e => {
   selectCell(r, c);
 });
 function selectCell(r, c) {
+  lastI = null;
   if (r === cur.r && c === cur.c) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
   else {
     cur = { r, c }; if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
@@ -740,11 +741,13 @@ function commitInk(i) {
   if (!u.length || !inkOn || !i.isConnected) return;
   const r = +i.dataset.r, c = +i.dataset.c, here = document.activeElement === i;
   if (!slotAt(r, c, dir)) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
+  if (u.length === 1 && joinIJ(u[0], r, c)) { popFor = null; renderAll(); sendPresence(); return; }
   const s = slotAt(r, c, dir), cells = s ? s.cells : [[r, c]], at = Math.max(0, cells.findIndex(([a, b]) => a === r && b === c));
   u.slice(0, cells.length - at).forEach((ch, n) => { const [a, b] = cells[at + n]; if (!locked(a, b)) setCell(a, b, ch); });
   // schrijft iemand intussen al in een ander vakje, dan blijft dat het actieve vakje
   if (here || !inkBox.contains(document.activeElement)) {
     const nx = cells[Math.min(at + u.length, cells.length - 1)]; cur = { r: nx[0], c: nx[1] };
+    const e = cells[Math.min(at + u.length, cells.length) - 1]; noteI(e[0], e[1], u[u.length - 1]);
     if (here) { const el = inkAt(cur.r, cur.c); if (el && el !== i) el.focus({ preventScroll: true }); if (el && zoom > 1) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
   }
   popFor = null; renderAll(); sendPresence();
@@ -785,10 +788,21 @@ const typeBtn = () => { $('#bType').textContent = typing() ? 'Klaar' : 'Invullen
 document.addEventListener('click', e => { if (!popFor) return; const t = e.target; if (t.closest('#grid') || t.closest('#pop') || t.closest('.cl li') || t.closest('#bType')) return; popFor = null; renderPop(); });
 document.addEventListener('keydown', e => { if (VIEW !== 'puzzle' || edit || /^(INPUT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || document.querySelector('.modal:not([hidden])')) return; handleKey(e); });
 function step(d) { const s = slotAt(cur.r, cur.c, dir); if (!s) return; const i = s.cells.findIndex(([a, b]) => a === cur.r && b === cur.c), j = i + d; if (j >= 0 && j < s.cells.length) cur = { r: s.cells[j][0], c: s.cells[j][1] }; }
-function nextSlot(d) { const i = slots.indexOf(slotAt(cur.r, cur.c, dir)); const s = slots[(i + d + slots.length) % slots.length]; if (s) { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; } }
-function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; if (!locked(cur.r, cur.c)) setCell(cur.r, cur.c, ch); step(1); popFor = null; renderAll(); sendPresence(); }
-function del() { if (ro) return; const k = cur.r + ',' + cur.c; if (P.fills[k] && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); else { step(-1); if (fill(cur.r, cur.c) && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
+function nextSlot(d) { lastI = null; const i = slots.indexOf(slotAt(cur.r, cur.c, dir)); const s = slots[(i + d + slots.length) % slots.length]; if (s) { cur = { r: s.r, c: s.c }; dir = s.dir; popFor = s.r + ',' + s.c; } }
+/* I en daarna J wordt samen één IJ in het vakje van de I. Ook in het laatste vakje van een woord: daar blijft de cursor staan en maakt de J er alsnog IJ van.
+   lastI onthoudt waar net een I is getypt; kiest iemand intussen zelf een ander vakje, dan telt dat niet meer. */
+let lastI = null;
+function noteI(r, c, ch) { lastI = ch === 'I' && !locked(r, c) ? { id: P.id, r, c, dir, nr: cur.r, nc: cur.c } : null; }
+function joinIJ(ch, r, c) { // true: deze J is bij de vorige I gezet
+  const q = lastI; lastI = null;
+  if (ch !== 'J' || !q || q.id !== P.id || q.dir !== dir || q.nr !== r || q.nc !== c || fill(q.r, q.c) !== 'I') return false;
+  setCell(q.r, q.c, 'IJ'); return true;
+}
+addEventListener('pointerdown', e => { if (e.pointerType !== 'pen' && !e.target.closest('#kbd')) lastI = null; }, true);
+function put(ch) { if (ro || P.grid[cur.r][cur.c] === '#') return; const { r, c } = cur; if (!joinIJ(ch, r, c)) { if (!locked(r, c)) setCell(r, c, ch); step(1); noteI(r, c, ch); } popFor = null; renderAll(); sendPresence(); }
+function del() { if (ro) return; lastI = null; const k = cur.r + ',' + cur.c; if (P.fills[k] && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); else { step(-1); if (fill(cur.r, cur.c) && !locked(cur.r, cur.c)) setCell(cur.r, cur.c, ''); } popFor = null; renderAll(); sendPresence(); }
 function move(dr, dc) {
+  lastI = null;
   let r = cur.r + dr, c = cur.c + dc, ok = false; while (r >= 0 && c >= 0 && r < rows(P.grid) && c < cols(P.grid)) { if (P.grid[r][c] !== '#') { cur = { r, c }; ok = true; break; } r += dr; c += dc; } if (!ok) return;
   const want = dc ? 'a' : 'd'; if (slotAt(cur.r, cur.c, want)) dir = want; popFor = startsAt(cur.r, cur.c).length ? cur.r + ',' + cur.c : null; renderAll(); sendPresence(); keepVisible();
 }
