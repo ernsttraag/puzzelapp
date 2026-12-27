@@ -176,7 +176,7 @@ function show(v, arg) {
   $('#bEdit').hidden = v !== 'puzzle';
   const back = $('#bBack'); back.hidden = ['home', 'boot', 'name'].includes(v);
   if (v === 'home') { setHead('Puzzelapp', 'Samen puzzelen'); renderHome(); backTo = '#menu'; }
-  if (v === 'name') { const first = !local.name; setHead('Puzzelapp', first ? 'Welkom' : 'Naam wijzigen'); $('#nameIn').value = local.name || ''; $('#loginBox').hidden = !first || !isAnon(); $('#nameH').textContent = first ? 'Welkom bij de Puzzelapp' : 'Hoe heet je?'; $('#nameP').textContent = first ? 'Log in met Google of je e-mailadres om op al je apparaten verder te puzzelen, of begin zonder account.' : 'Je medespelers zien deze naam als je samen puzzelt.'; $('#bName').textContent = 'Opslaan'; $('#bName').className = 'btn pri'; $('#nameForm').hidden = first && isAnon(); }
+  if (v === 'name') { const first = !local.name || !uid; setHead('Puzzelapp', first ? 'Welkom' : 'Naam wijzigen'); $('#nameIn').value = local.name || ''; $('#loginBox').hidden = !first || !isAnon(); $('#nameH').textContent = first ? 'Welkom bij de Puzzelapp' : 'Hoe heet je?'; $('#nameP').textContent = first ? 'Log in met Google of je e-mailadres om op al je apparaten verder te puzzelen, of begin zonder account.' : 'Je medespelers zien deze naam als je samen puzzelt.'; $('#bName').textContent = 'Opslaan'; $('#bName').className = 'btn pri'; $('#nameForm').hidden = first && isAnon(); }
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
@@ -994,6 +994,7 @@ $('#bMailSend').onclick = async () => {
   try {
     await sendSignInLinkToEmail(auth, mail, { url: location.origin + location.pathname, handleCodeInApp: true });
     try { localStorage.setItem(MAIL_KEY, mail); } catch (e) {}
+    if (VIEW === 'name' && pendingHash) { local.next = pendingHash; store.set(local); } // uitnodiging onthouden tot na het inloggen
     if (VIEW === 'name') { const n = $('#nameIn').value.trim(); if (n) { local.name = n.slice(0, 30); local.nameSet = true; store.set(local); } }
     info.textContent = 'Verstuurd naar ' + mail + '. Open de e-mail op dit apparaat en tik op de link (kijk ook bij spam). Daarna ben je ingelogd.';
   } catch (e) {
@@ -1008,7 +1009,7 @@ $('#bMailSend').onclick = async () => {
 let mailLink = null;
 async function finishMail(user) {
   const href = mailLink; mailLink = null;
-  for (let i = 0; i < 50 && !groupsReady; i++) await new Promise(r => setTimeout(r, 100)); // eerst de groepen van dit apparaat kennen
+  for (let i = 0; user && i < 50 && !groupsReady; i++) await new Promise(r => setTimeout(r, 100)); // eerst de groepen van dit apparaat kennen
   history.replaceState(null, '', location.pathname + location.hash);
   let mail = ''; try { mail = localStorage.getItem(MAIL_KEY) || ''; } catch (e) {}
   if (!mail) mail = (prompt('Vul je e-mailadres in om het inloggen af te ronden') || '').trim();
@@ -1048,19 +1049,26 @@ $('#bName').onclick = async () => {
   local.name = v; local.nameSet = true; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
 };
 $('#nameIn').onkeydown = e => { if (e.key === 'Enter') $('#bName').click(); };
-$('#bGuest').onclick = () => { $('#mGuest').hidden = false; $('#guestIn').value = ''; setTimeout(() => $('#guestIn').focus(), 50); };
+$('#bGuest').onclick = () => { $('#mGuest').hidden = false; $('#guestIn').value = local.name || ''; $('#guestErr').textContent = ''; setTimeout(() => $('#guestIn').focus(), 50); };
 $('#bGuestClose').onclick = () => { $('#mGuest').hidden = true; };
-$('#bGuestGo').onclick = () => {
+$('#bGuestGo').onclick = async () => {
   const v = $('#guestIn').value.trim().slice(0, 30); if (!v) { $('#guestIn').focus(); return; }
+  if (!auth.currentUser) { // hier pas het anonieme account maken; daarna gaat onAuthStateChanged verder
+    const b = $('#bGuestGo'), old = { name: local.name, nameSet: local.nameSet }; b.disabled = true; $('#guestErr').textContent = '';
+    local.name = v; local.nameSet = true; store.set(local); if (location.hash === '#naam') history.replaceState(null, '', location.pathname + '#menu');
+    try { await signInAnonymously(auth); $('#mGuest').hidden = true; }
+    catch (e) { console.warn(e); Object.assign(local, old); store.set(local); $('#guestErr').textContent = 'Beginnen lukt nu niet. Controleer je internetverbinding en probeer het opnieuw. (' + (e.code || 'onbekend') + ')'; }
+    b.disabled = false; return;
+  }
   $('#mGuest').hidden = true; local.name = v; local.nameSet = true; store.set(local); syncMyName(); const h = pendingHash || '#menu'; pendingHash = null; go(h);
 };
 $('#guestIn').onkeydown = e => { if (e.key === 'Enter') $('#bGuestGo').click(); };
 
 /* ---------- navigatie ---------- */
-let waiting = false, pendingHash = null;
+let waiting = false, pendingHash = null, authReady = false;
 function route() {
   waiting = false; const h = location.hash.slice(1); let m;
-  if (!uid) { waiting = true; return; }
+  if (!uid) { waiting = true; if (authReady) { pendingHash = h && h !== 'naam' ? '#' + h : null; show('name'); } return; }
   if (!local.name || h === 'naam') { if (h !== 'naam' && h) pendingHash = '#' + h; return show('name'); }
   if (P && '#' + h === puzzleHash(P)) return show('puzzle');
   if (!h || h === 'menu') return show('home');
@@ -1090,11 +1098,13 @@ else {
     app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app);
     try { if (isSignInWithEmailLink(auth, location.href)) mailLink = location.href; } catch (e) {}
     onAuthStateChanged(auth, user => {
-      if (!user) { signInAnonymously(auth).catch(e => { console.warn(e); boot('Inloggen lukt niet. Staat "Anoniem" aan bij Firebase Authentication?'); }); return; }
+      authReady = true;
+      if (!user) { if (uid) resetUser(); uid = null; route(); if (mailLink) finishMail(null); return; } // nog niemand: pas een (anoniem) account maken als iemand daarvoor kiest
       if (mailLink) finishMail(user);
       if (uid === user.uid) { renderAccount(); return; }
       resetUser(); uid = user.uid; watchGroups();
       if (!user.isAnonymous && !local.name) { local.name = googleName() || (user.email ? mailName(user.email) : 'Puzzelaar'); store.set(local); }
+      if (local.next) { const n = local.next; delete local.next; store.set(local); if (/^#g-/.test(n) && location.hash.length < 2) history.replaceState(null, '', location.pathname + n); }
       if (carryGroups) { const list = carryGroups; carryGroups = null; (async () => { for (const c of list) { try { await joinGroup(c); } catch (e) {} } })(); }
       route();
     });
