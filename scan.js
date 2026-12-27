@@ -230,10 +230,10 @@ function renderStart() {
   const chips = el('div', 'chips');
   for (const g of A.groups()) { const b = el('button', 'btn' + (SC.dest === g.code ? ' on' : ''), g.name); b.type = 'button'; b.onclick = () => { SC.dest = g.code; renderStart(); }; chips.appendChild(b); }
   box.appendChild(chips);
-  box.appendChild(el('p', 'note', 'Soort puzzel'));
-  const kinds = el('div', 'seg');
-  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel'], ['cd', 'Codekraker']]) { const b = el('button', SC.kind === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.kind = v; renderStart(); }; kinds.appendChild(b); }
-  box.appendChild(kinds); box.appendChild(document.createElement('br'));
+  const kl = el('label', 'note kindl', 'Soort puzzel'), kinds = el('select', 'txt'); kinds.id = 'scKind';
+  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel'], ['cd', 'Codekraker']]) { const o = el('option', '', l); o.value = v; kinds.appendChild(o); }
+  kinds.value = SC.kind; kinds.onchange = () => { SC.kind = kinds.value; renderStart(); $('#scKind').focus(); };
+  kl.appendChild(kinds); box.appendChild(kl);
   const seg = el('div', 'seg');
   for (const [v, l] of [['cam', 'Camera'], ['gal', 'Uit galerij']]) { const b = el('button', SC.src === v ? 'on' : '', l); b.type = 'button'; b.onclick = () => { SC.src = v; renderStart(); }; seg.appendChild(b); }
   box.appendChild(seg);
