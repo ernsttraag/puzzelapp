@@ -212,15 +212,15 @@ export async function openScan(code) {
   SC.dest = groups.some(g => g.code === code) ? code : groups.some(g => g.code === A.local().lastDest) ? A.local().lastDest : (groups[0] && groups[0].code) || null;
   open(); ui.hideFrame(); $('#scUI').textContent = ''; ui.btns([]);
   if (!A.scanUrl) { ui.say('Scannen is nog niet ingesteld.', 'De scan-server is nog niet gekoppeld aan deze website.'); ui.btns([['Sluiten', close]]); return; }
-  if (A.isAnon()) {
+  ui.say('Even controleren…', null, true);
+  let s; try { s = await status(); } catch (e) { ui.say('De scan-server is niet bereikbaar.', 'Probeer het later nog eens. (' + (e.message || e) + ')'); ui.btns([['Sluiten', close]]); return; }
+  if (!s.allowed && A.isAnon()) {
     ui.say('Log in om te scannen', 'Scannen kan alleen met een account (Google of e-mail). Meepuzzelen kan ook zonder.');
     ui.btns([['Inloggen', () => { close(); A.showLogin(); }, true], ['Sluiten', close]]); return;
   }
-  ui.say('Even controleren…', null, true);
-  let s; try { s = await status(); } catch (e) { ui.say('De scan-server is niet bereikbaar.', 'Probeer het later nog eens. (' + (e.message || e) + ')'); ui.btns([['Sluiten', close]]); return; }
   if (!s.allowed) { ui.say('Scannen is (nog) niet beschikbaar voor jouw account.', 'Je bent ingelogd als ' + (s.email || 'onbekend') + '. Vraag de beheerder om dit adres toe te voegen.'); ui.btns([['Sluiten', close]]); return; }
   if (!s.ready) { ui.say('De scan-server is nog niet helemaal ingesteld.', 'De API-sleutel of de daglimiet-opslag ontbreekt nog.'); ui.btns([['Sluiten', close]]); return; }
-  SC.left = Math.max(0, s.limit - s.used); SC.limit = s.limit;
+  SC.left = s.left != null ? s.left : Math.max(0, s.limit - s.used); SC.limit = s.limit;
   if (!groups.length) { ui.say('Maak eerst een groep', 'Een gescande puzzel komt altijd in een groep terecht.'); ui.btns([['Naar mijn groepen', () => { close(); A.go('#groepen'); }, true], ['Sluiten', close]]); return; }
   renderStart();
 }
@@ -550,7 +550,7 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
     scanBusy = false; keepAwake(false);
     if (ctl.signal.aborted) { bgBar(null); bgMode = false; clearScan(); lastScan = null; return; }
     console.warn(e);
-    const m = e.code === 'quota' ? 'Je daglimiet voor scannen is bereikt. Morgen kan het weer.'
+    const m = e.code === 'quota' ? (e.info && e.info.total ? 'Er zijn vandaag al te veel puzzels gescand door iedereen samen. Morgen kan het weer.' : 'Je daglimiet voor scannen is bereikt. Morgen kan het weer.')
       : e.code === 'not_allowed' ? 'Je account mag (nog) niet scannen.'
       : e.code === 'busy' || e.code === 'http_429' || (e.info && e.info.status === 429) ? 'Claude heeft het even te druk. Probeer het over een minuut opnieuw.'
       : e.code === 'auth' ? 'Je inlogsessie is verlopen. Log opnieuw in en probeer het nog eens.'

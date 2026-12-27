@@ -3,10 +3,14 @@
 //
 // Instellingen in Cloudflare (Worker → Settings → Variables and Secrets):
 //   ANTHROPIC_API_KEY  (Secret)  je sleutel uit de Anthropic Console
-//   ALLOWED_EMAILS     (Text)    e-mailadressen die mogen scannen, gescheiden door komma's
+//   ALLOWED_EMAILS     (Text)    wie mag scannen:
+//                                  adressen met komma's ertussen = alleen die mensen
+//                                  *         = iedereen die is ingelogd (Google of e-mail)
+//                                  iedereen  = ook mensen zonder account
 //   FIREBASE_PROJECT   (Text)    puzzelapp-601a5
 //   ALLOWED_ORIGINS    (Text)    optioneel, standaard https://ernsttraag.github.io
 //   DAILY_LIMIT        (Text)    optioneel, aantal leesstappen per persoon per dag (standaard 60, ± 8 puzzels)
+//   TOTAL_LIMIT        (Text)    optioneel, aantal leesstappen per dag voor iedereen samen (standaard 120)
 //   MODEL              (Text)    optioneel, standaard claude-sonnet-5-5
 // Binding (Worker → Settings → Bindings → KV namespace): QUOTA
 
@@ -35,25 +39,30 @@ export default {
 
     const allowed = (env.ALLOWED_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
     const email = (user.email || '').toLowerCase();
-    const ok = !!email && user.email_verified === true && allowed.includes(email);
+    const known = !!email && user.email_verified === true;
+    const ok = allowed.includes('iedereen') || (known && (allowed.includes('*') || allowed.includes(email)));
     const limit = Math.max(1, parseInt(env.DAILY_LIMIT || '60', 10) || 60);
     const day = new Date().toISOString().slice(0, 10);
     const qkey = 'q:' + user.sub + ':' + day;
     const used = env.QUOTA ? parseInt(await env.QUOTA.get(qkey) || '0', 10) : 0;
+    const totalLimit = Math.max(1, parseInt(env.TOTAL_LIMIT || '120', 10) || 120), tkey = 'total:' + day;
+    const total = env.QUOTA ? parseInt(await env.QUOTA.get(tkey) || '0', 10) : 0;
+    const left = Math.max(0, Math.min(limit - used, totalLimit - total));
 
-    if (url.pathname === '/status') return json({ allowed: ok, email, anonymous: !email, used, limit, ready: !!(env.ANTHROPIC_API_KEY && env.QUOTA) });
+    if (url.pathname === '/status') return json({ allowed: ok, email, anonymous: !email, used, limit, left, ready: !!(env.ANTHROPIC_API_KEY && env.QUOTA) });
 
     if (url.pathname !== '/scan' || req.method !== 'POST') return json({ error: 'not_found' }, 404);
     if (!ok) return json({ error: 'not_allowed', email }, 403);
     if (!env.QUOTA) return json({ error: 'setup', detail: 'KV-binding QUOTA ontbreekt' }, 500);
     if (!env.ANTHROPIC_API_KEY) return json({ error: 'setup', detail: 'ANTHROPIC_API_KEY ontbreekt' }, 500);
-    if (used >= limit) return json({ error: 'quota', used, limit }, 429);
+    if (left <= 0) return json({ error: 'quota', used, limit, total: used < limit }, 429);
 
     let body;
     try { body = await req.json(); } catch (e) { return json({ error: 'bad_request' }, 400); }
     const messages = cleanMessages(body.messages);
     if (!messages) return json({ error: 'bad_request' }, 400);
     await env.QUOTA.put(qkey, String(used + 1), { expirationTtl: 2 * 86400 });
+    try { await env.QUOTA.put(tkey, String(total + 1), { expirationTtl: 2 * 86400 }); } catch (e) { /* twee scans in dezelfde seconde */ }
 
     const up = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
