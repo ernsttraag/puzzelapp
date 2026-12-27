@@ -290,6 +290,15 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
     <div class="row"><button class="btn pri" id="bGuestGo" type="button">Verder</button><button class="btn" id="bGuestClose" type="button">Annuleren</button></div>
   </div>
 </div>
+<div class="modal" id="mInv" hidden>
+  <div class="sheet">
+    <h2 id="invH">Uitnodigen per e-mail</h2>
+    <label class="note" style="display:grid;gap:4px">E-mailadres <input class="txt" id="invIn" type="email" multiple inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="naam@voorbeeld.nl"></label>
+    <p class="note" id="invNote"></p>
+    <p class="note" id="invInfo" role="status"></p>
+    <div class="row"><button class="btn pri" id="bInvMail" type="button">Open e-mail</button><button class="btn" id="bInvGmail" type="button" hidden>Open in Gmail</button><button class="btn" id="bInvClose" type="button">Sluiten</button></div>
+  </div>
+</div>
 <div class="modal" id="mMail" hidden>
   <div class="sheet">
     <h2>Inloggen met e-mail</h2>

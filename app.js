@@ -181,6 +181,7 @@ function show(v, arg) {
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
   if (v === 'puzzle') { if (!wide()) zoom = 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
+  $('#mInv').hidden = true;
   if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
@@ -276,7 +277,7 @@ function renderGroup() {
   box.appendChild(ul);
   const h2 = document.createElement('h3'); h2.textContent = 'Uitnodigen'; box.appendChild(h2);
   const inv = document.createElement('div'); inv.className = 'invite';
-  const t = document.createElement('p'); t.textContent = 'Stuur deze groepscode naar wie je wilt uitnodigen. Die opent de app, kiest Mijn groepen → Lid worden met code. Of stuur de link naar deze pagina: daarmee krijgt de ander meteen de vraag om lid te worden.';
+  const t = document.createElement('p'); t.textContent = 'Stuur een uitnodiging per e-mail: daarin staat een link waarmee de ander meteen lid kan worden. Of deel de link of deze groepscode zelf. Met de code word je lid via Mijn groepen → Lid worden met code.';
   const c = document.createElement('div'); c.className = 'code'; c.textContent = code;
   const row = document.createElement('div'); row.className = 'row';
   const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn pri'; cp.textContent = 'Kopieer code';
@@ -284,8 +285,34 @@ function renderGroup() {
   const cl = document.createElement('button'); cl.type = 'button'; cl.className = 'btn'; cl.textContent = 'Kopieer link';
   cl.onclick = () => copy(cl, location.origin + location.pathname + '#g-' + code, 'Kopieer link');
   const lv = document.createElement('button'); lv.type = 'button'; lv.className = 'btn'; lv.textContent = 'Groep verlaten'; lv.onclick = () => twoTap(lv, 'Groep verlaten', () => leaveGroup(code));
-  row.append(cp, cl, lv); inv.append(t, c, row); box.appendChild(inv);
+  const ml = document.createElement('button'); ml.type = 'button'; ml.className = 'btn pri'; ml.textContent = 'Uitnodigen per e-mail'; ml.disabled = g.members.length >= MAX_MEMBERS; ml.onclick = () => openInvite(g);
+  cp.className = 'btn'; row.append(ml, cp, cl, lv); inv.append(t, c, row); box.appendChild(inv);
 }
+/* uitnodigen per e-mail: de app zet het bericht klaar in het mailprogramma van de gebruiker. Het adres wordt nergens opgeslagen of naar onze server gestuurd. */
+let invG = null;
+function openInvite(g) {
+  invG = g; const free = MAX_MEMBERS - g.members.length;
+  $('#invH').textContent = 'Uitnodigen voor ' + g.name; $('#invIn').value = ''; $('#invInfo').textContent = '';
+  $('#invNote').textContent = 'Er ' + (free === 1 ? 'is nog 1 plek' : 'zijn nog ' + free + ' plekken') + ' vrij.' + (free > 1 ? ' Meer adressen? Zet er een komma tussen.' : '') + ' De uitnodiging gaat vanaf je eigen e-mailadres; de Puzzelapp bewaart het ingevulde adres niet.';
+  $('#bInvGmail').hidden = !matchMedia('(hover:hover) and (pointer:fine)').matches;
+  $('#mInv').hidden = false; setTimeout(() => $('#invIn').focus(), 50);
+}
+function inviteMail(gmail) {
+  const info = $('#invInfo'), g = invG, free = MAX_MEMBERS - g.members.length;
+  const to = [...new Set($('#invIn').value.split(/[\s,;]+/).filter(Boolean))], wrong = to.find(x => !/^[^\s@<>?&]+@[^\s@<>?&]+\.[^\s@<>?&]+$/.test(x));
+  if (!to.length || wrong) { info.textContent = wrong ? 'Dit e-mailadres klopt niet: ' + wrong : 'Vul een e-mailadres in.'; $('#invIn').focus(); return; }
+  if (to.length > free) { info.textContent = 'Er ' + (free === 1 ? 'is nog maar 1 plek' : 'zijn nog maar ' + free + ' plekken') + ' vrij in deze groep.'; return; }
+  const E = encodeURIComponent, su = 'Puzzel je mee in "' + g.name + '"?';
+  const body = ['Hoi,', '', local.name + ' nodigt je uit om samen te puzzelen in de Puzzelapp, in de groep "' + g.name + '".', '', 'Open deze link om lid te worden:', location.origin + location.pathname + '#g-' + g.code, '', 'Werkt de link niet? Kies in de app Mijn groepen, dan Lid worden met code, en vul in: ' + g.code, '', 'Meedoen is gratis en kan ook zonder account.'].join('\r\n');
+  const adr = to.map(x => E(x).replace(/%40/g, '@')).join(','), many = to.length > 1; // meer adressen: in bcc, zodat ze elkaars adres niet zien
+  if (gmail) window.open('https://mail.google.com/mail/?view=cm&fs=1&' + (many ? 'bcc=' : 'to=') + adr + '&su=' + E(su) + '&body=' + E(body), '_blank', 'noopener');
+  else location.href = 'mailto:' + (many ? '?bcc=' + adr + '&' : adr + '?') + 'subject=' + E(su) + '&body=' + E(body);
+  info.textContent = 'De uitnodiging staat klaar in je e-mail. Druk daar zelf nog op verzenden.' + (gmail ? '' : ' Gebeurt er niets? ' + ($('#bInvGmail').hidden ? 'Kopieer dan de link op de groepspagina.' : 'Kies dan Open in Gmail.'));
+}
+$('#bInvMail').onclick = () => inviteMail(false);
+$('#bInvGmail').onclick = () => inviteMail(true);
+$('#invIn').onkeydown = e => { if (e.key === 'Enter') inviteMail(false); };
+$('#bInvClose').onclick = () => { $('#mInv').hidden = true; };
 function renameGroupForm(g, top) {
   const f = document.createElement('div'); f.className = 'form'; f.style.marginTop = '12px';
   const l = document.createElement('label'); l.textContent = 'Nieuwe naam van de groep'; const i = document.createElement('input'); i.className = 'txt'; i.maxLength = 60; i.value = g.name; l.appendChild(i);
