@@ -338,15 +338,18 @@ function form(box, label, ph, ok, f) {
 }
 function flash(t) { const f = $('#gForm'); let n = f.querySelector('.note'); if (!n) { n = document.createElement('p'); n.className = 'note'; n.style.flexBasis = '100%'; f.appendChild(n); } n.textContent = t; }
 $('#bNewG').onclick = () => form($('#gForm'), 'Naam van de groep', 'Bijv. Familie of Puzzelclub', 'Maken', async v => { try { const code = await createGroup(v); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash('Groep maken lukte niet.'); } });
-$('#bJoinG').onclick = () => form($('#gForm'), 'Groepscode', '10 tekens', 'Lid worden', async v => { const code = v.trim().toLowerCase().replace(/[^a-z0-9]/g, ''); const name = code.length === 10 ? await groupInfo(code) : null; if (!name) { flash('Geen groep gevonden met die code.'); return; } try { await joinGroup(code); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash(e.code === 'vol' ? FULL_MSG : 'Lid worden lukte niet.'); } });
+$('#bJoinG').onclick = () => form($('#gForm'), 'Groepscode', 'Bijv. k7m2xp', 'Lid worden', async v => { const code = v.trim().toLowerCase().replace(/[^a-z0-9]/g, ''); const name = isCode(code) ? await groupInfo(code) : null; if (!name) { flash('Geen groep gevonden met die code.'); return; } try { await joinGroup(code); $('#gForm').textContent = ''; go('#g-' + code); } catch (e) { console.warn(e); flash(e.code === 'vol' ? FULL_MSG : 'Lid worden lukte niet.'); } });
 $('#tPuz').onclick = () => go('#puzzels'); $('#tGrp').onclick = () => go('#groepen');
 $('#tAdd').onclick = () => openAdd(null); $('#bAddL').onclick = () => openAdd(null);
 $('#bRename').onclick = () => go('#naam');
 
 /* ---------- groepen ---------- */
-function newCode() { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (const x of crypto.getRandomValues(new Uint8Array(10))) s += a[x % a.length]; return s; }
+// nieuwe groepscodes hebben 6 tekens (ruim 1 miljard mogelijkheden); eerder verstuurde codes van 10 tekens blijven geldig
+const isCode = c => /^(?:[a-z0-9]{6}|[a-z0-9]{10})$/.test(c);
+function newCode() { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (const x of crypto.getRandomValues(new Uint8Array(6))) s += a[x % a.length]; return s; }
 async function createGroup(name) {
-  const code = newCode(); name = String(name).trim().slice(0, 60) || 'Mijn groep';
+  let code = newCode(); for (let i = 0; i < 5 && (await getDoc(gref(code))).exists(); i++) code = newCode(); // bestaat de code al, dan een andere
+  name = String(name).trim().slice(0, 60) || 'Mijn groep';
   await setDoc(gref(code), { name, by: uid, created: Date.now(), members: [uid], names: { [uid]: local.name } });
   return code;
 }
@@ -1075,7 +1078,7 @@ function route() {
   if (h === 'puzzels') return show('list');
   if (h === 'groepen') return show('groups');
   if (h === 'voorbeeld') { load(demo()); return show('puzzle'); }
-  if ((m = h.match(/^g-([a-z0-9]{10})(?:-([A-Za-z0-9]+))?$/))) {
+  if ((m = h.match(/^g-([a-z0-9]{6}|[a-z0-9]{10})(?:-([A-Za-z0-9]+))?$/))) {
     const code = m[1], pid = m[2];
     if (!groupsReady) { waiting = true; return show('home'); }
     if (!groups.some(g => g.code === code)) { show('home'); return askJoin(code); }
