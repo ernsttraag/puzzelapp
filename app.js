@@ -1,5 +1,5 @@
 import * as CFG from './config.js';
-import { initScan, openScan } from './scan.js';
+import { initScan, openScan, isScanning } from './scan.js';
 const firebaseConfig = CFG.firebaseConfig, SCAN_URL = (CFG.scanUrl || '').replace(/\/+$/, '');
 import { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink, EmailAuthProvider, linkWithCredential, getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, deleteField } from './vendor/firebase.js';
 
@@ -1200,3 +1200,21 @@ initScan({
   addPuzzle, openAdded, go, fiMake: (title, fw, cl, given, W, so) => fiDerive({ type: 'fi', title, fw, cl, given: given || {}, W: W || 0, so: so || [] }),
   showLogin: () => { go('#menu'); setTimeout(() => { const a = document.querySelector('.acct'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150); },
 });
+
+/* ---------- nieuwe versie ---------- */
+// Een oude versie die nog openstaat of in het geheugen zit, kan nieuwe puzzels verkeerd tonen. Daarom: bij openen en terugkomen kijken of er iets nieuws is.
+{
+  const files = [location.pathname, 'app.js', 'scan.js', 'ribbon.js', 'config.js'];
+  const read = mode => Promise.all(files.map(f => fetch(f, { cache: mode }).then(r => { if (!r.ok) throw new Error(f); return r.text(); }))).then(a => a.join('\n'));
+  let mine = null, fresh = false, busy = false, last = 0;
+  const idle = () => !edit && !metaDirty && !isScanning() && ![...document.querySelectorAll('.modal')].some(m => !m.hidden);
+  const reload = () => { let t = 0; try { t = +sessionStorage.getItem('nieuw') || 0; if (Date.now() - t < 60000) return; sessionStorage.setItem('nieuw', Date.now()); } catch (e) { return; } location.reload(); };
+  const check = async () => {
+    if (busy || document.visibilityState !== 'visible') return;
+    if (fresh) { if (idle()) reload(); return; }
+    if (Date.now() - last < 30000) return; busy = true;
+    try { if (mine === null) mine = await read('force-cache'); if (await read('no-cache') !== mine) { fresh = true; if (idle()) reload(); } last = Date.now(); } catch (e) {} // geen verbinding: later opnieuw
+    busy = false;
+  };
+  check(); document.addEventListener('visibilitychange', () => setTimeout(check, 400));
+}

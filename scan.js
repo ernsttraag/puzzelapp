@@ -204,6 +204,7 @@ export function parseGrid(t) {
 
 /* ---------- stap 1: groep en soort foto ---------- */
 const SC = { dest: null, mode: null, kind: 'cr', src: 'cam', grid: null, clues: [], name: '' };
+export const isScanning = () => scanBusy;
 let scanBusy = false, bgMode = false, wakeLock = null, ctl = null, lastScan = null;
 
 export async function openScan(code) {
