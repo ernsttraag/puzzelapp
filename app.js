@@ -39,6 +39,20 @@ function computeSlots(g) {
 const isZw = p => !!p && p.type === 'zw';
 /* Codekraker: elk wit vakje heeft een cijfer; hetzelfde cijfer is overal dezelfde letter */
 const isCd = p => !!p && p.type === 'cd';
+/* Filippine: elk antwoord op een eigen regel; gelijke cijfers zijn gelijke letters; de gekleurde balk geeft de oplossing.
+   fw = regels: { n: nummer, s: aantal lege vakjes ervoor, t: cijfer per vakje (0 = geen), b: vakjes in de balk } */
+const isFi = p => !!p && p.type === 'fi';
+const isNum = p => isCd(p) || isFi(p);
+function fiDerive(p) {
+  const C = Math.max(3, ...p.fw.map(w => 1 + w.s + w.t.length)); p.num = {}; p.bar = [];
+  p.grid = p.fw.map((w, r) => { w.t.forEach((n, i) => { if (n) p.num[r + ',' + (1 + w.s + i)] = n; }); w.b.forEach(i => p.bar.push(r + ',' + (1 + w.s + i))); return ('#'.repeat(1 + w.s) + '.'.repeat(w.t.length)).padEnd(C, '#'); });
+  return p;
+}
+const fiSlots = p => p.fw.map((w, r) => ({ dir: 'a', r, c: 1 + w.s, num: String(w.n), cells: w.t.map((_, i) => [r, 1 + w.s + i]) }));
+function wordEnds(t, len) { // plaatsen waar een woord eindigt, bijv. (4,11,6) -> 3 en 14
+  const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/), out = new Set(); if (!m || enumLen(t) !== len) return out;
+  let k = 0; for (const x of m[1].match(/\d+/g)) { k += +x; if (k < len) out.add(k - 1); } return out;
+}
 const cdNum = (r, c) => (P.num || {})[r + ',' + c] || 0;
 function cdGivenCells(p) { const out = {}; for (const [k, n] of Object.entries(p.num || {})) if (p.given && p.given[n]) out[k.replace(',', '_')] = p.given[n]; return out; }
 function zwCl(zw) { const cl = { a: {}, d: {} }; zw.forEach((z, i) => { cl[z.d][String(i + 1)] = z.t; }); return cl; }
@@ -49,22 +63,22 @@ function zwSlots(p) {
     return { dir: z.d, r: z.sr, c: z.sc, num: String(i + 1), cells, zr: z.r, zc: z.c };
   }).filter(s => s.cells.length);
 }
-const buildSlots = p => isZw(p) ? zwSlots(p) : computeSlots(p.grid);
+const buildSlots = p => isZw(p) ? zwSlots(p) : isFi(p) ? fiSlots(p) : computeSlots(p.grid);
 function zwArrow(s) {
   const dr = s.r - s.zr, dc = s.c - s.zc;
   if (dr === 0 && dc === 1) return s.dir === 'a' ? '→' : '↴';
   if (dr === 1 && dc === 0) return s.dir === 'd' ? '↓' : '↳';
   return s.dir === 'a' ? '→' : '↓';
 }
-const slotName = s => (isZw(P) || isCd(P)) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
-const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}), ...(isCd(p) ? { type: 'cd', num: p.num, given: p.given || {} } : {}) });
+const slotName = s => isFi(P) ? 'Nummer ' + s.num : (isZw(P) || isCd(P)) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}), ...(isCd(p) ? { type: 'cd', num: p.num, given: p.given || {} } : {}), ...(isFi(p) ? { type: 'fi', fw: p.fw, given: p.given || {} } : {}) });
 const clueOf = s => isCd(P) ? s.cells.map(([r, c]) => fill(r, c) || cdNum(r, c)).join(' · ') : (P.cl[s.dir] || {})[s.num] || '';
 function enumLen(t) { const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/); if (!m) return 0; return (m[1].match(/\d+/g) || []).reduce((a, b) => a + +b, 0); }
 const bad = s => { const L = enumLen(clueOf(s)); return L > 0 && L !== s.cells.length; };
 function looseClues() { const out = []; for (const d of ['a', 'd']) { const have = new Set(slots.filter(s => s.dir === d).map(s => s.num)); for (const n in P.cl[d] || {}) if (!have.has(n) && P.cl[d][n]) out.push({ dir: d, num: n, text: P.cl[d][n] }); } return out.sort((x, y) => x.num - y.num); }
 const slotAt = (r, c, d) => slots.find(s => s.dir === d && s.cells.some(([a, b]) => a === r && b === c));
 const startsAt = (r, c) => slots.filter(s => s.r === r && s.c === c);
-const fill = (r, c) => P.fills[r + ',' + c] || (isCd(P) && (P.given || {})[cdNum(r, c)]) || '';
+const fill = (r, c) => P.fills[r + ',' + c] || (isNum(P) && (P.given || {})[cdNum(r, c)]) || '';
 function demo() {
   const p = { id: 'demo', title: 'Voorbeeldpuzzel', demo: true, grid: DEMO_GRID.slice(), cl: { a: {}, d: {} }, fills: {} };
   let ia = 0, id = 0; for (const s of computeSlots(p.grid)) { const t = s.dir === 'a' ? DEMO_A[ia++] : DEMO_D[id++]; p.cl[s.dir][s.num] = (t || '') + ' (' + s.cells.length + ')'; }
@@ -86,6 +100,12 @@ function cleanPuzzle(d) {
     for (const [k, v] of Object.entries(d.num)) if (/^\d+,\d+$/.test(k) && +v > 0 && +v < 100) out.num[k] = +v | 0;
     for (const [n, v] of Object.entries(d.given || {})) if (+n > 0 && /^[A-Z]$/.test(String(v).toUpperCase())) out.given[+n] = String(v).toUpperCase();
   }
+  if (d.type === 'fi' && Array.isArray(d.fw) && d.fw.length) {
+    out.type = 'fi'; out.cl.d = {}; out.given = {};
+    out.fw = d.fw.slice(0, 100).map(w => { const t = (Array.isArray(w.t) ? w.t : []).slice(0, 60).map(n => +n > 0 && +n < 100 ? +n | 0 : 0); return { n: +w.n | 0, s: Math.min(60, Math.max(0, +w.s | 0)), t: t.length ? t : [0], b: (Array.isArray(w.b) ? w.b : []).map(i => +i | 0).filter(i => i >= 0 && i < t.length) }; });
+    for (const [n, v] of Object.entries(d.given || {})) if (+n > 0 && /^[A-Z]$/.test(String(v).toUpperCase())) out.given[+n] = String(v).toUpperCase();
+    fiDerive(out);
+  }
   return out;
 }
 
@@ -101,13 +121,14 @@ function metaChanged() {
   metaT = setTimeout(async () => { try { await updateDoc(pref(code, id), body); } catch (e) { writeFailed(e); } metaDirty = false; }, 700);
 }
 function setCell(r, c, v) { // codekraker: zet de letter in alle vakjes met hetzelfde cijfer
-  if (!isCd(P)) { setFill(r + ',' + c, v); return; }
-  const n = cdNum(r, c); if (!n || (P.given || {})[n]) return;
+  const n = isNum(P) ? cdNum(r, c) : 0;
+  if (!n) { if (!isCd(P)) setFill(r + ',' + c, v); return; }
+  if ( (P.given || {})[n]) return;
   const upd = {};
   for (const [k, m] of Object.entries(P.num)) if (m === n) { if (v) P.fills[k] = v; else delete P.fills[k]; upd[k.replace(',', '_')] = v || deleteField(); }
   if (!P.demo) setDoc(fref(P.group, P.id), { cells: upd }, { merge: true }).catch(writeFailed);
 }
-const locked = (r, c) => isCd(P) && !!(P.given || {})[cdNum(r, c)];
+const locked = (r, c) => isNum(P) && !!(P.given || {})[cdNum(r, c)];
 function setFill(k, v) {
   if (v) P.fills[k] = v; else delete P.fills[k];
   if (P.demo) return;
@@ -180,7 +201,7 @@ function show(v, arg) {
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
-  if (v === 'puzzle') { if (!wide()) zoom = 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
+  if (v === 'puzzle') { if (!wide()) zoom = isFi(P) ? Math.min(3, Math.max(1, Math.round(cols(P.grid) / 8) / 2)) : 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
   $('#mInv').hidden = true;
   if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
@@ -413,7 +434,7 @@ function watchSpace(code) {
     sp.ready = true;
     if (P && !P.demo && P.group === code) {
       const d = sp.list.find(x => x.id === P.id);
-      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null, d.num || null, d.given || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null, P.num || null, P.given || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } if (isCd(d)) { P.type = 'cd'; P.num = d.num; P.given = d.given; } load(P, true); } }
+      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null, d.num || null, d.given || null, d.fw || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null, P.num || null, P.given || null, P.fw || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } if (isCd(d)) { P.type = 'cd'; P.num = d.num; P.given = d.given; } if (isFi(d)) { P.type = 'fi'; P.fw = d.fw; P.num = d.num; P.bar = d.bar; P.given = d.given; } load(P, true); } }
       else if (!d && VIEW === 'puzzle') go(backTo || '#menu');
     }
     refresh();
@@ -466,8 +487,8 @@ async function addEmpty(code, btn) {
 async function addPuzzle(p, code, stay) {
   const id = 'p' + Date.now();
   await setDoc(pref(code, id), { ...pdoc(p), created: Date.now(), by: uid });
-  await setDoc(fref(code, id), { cells: isCd(p) ? cdGivenCells(p) : {} });
-  const full = { ...p, id, group: code, created: Date.now(), fills: isCd(p) ? Object.fromEntries(Object.entries(cdGivenCells(p)).map(([k, v]) => [k.replace('_', ','), v])) : {} };
+  await setDoc(fref(code, id), { cells: isNum(p) ? cdGivenCells(p) : {} });
+  const full = { ...p, id, group: code, created: Date.now(), fills: isNum(p) ? Object.fromEntries(Object.entries(cdGivenCells(p)).map(([k, v]) => [k.replace('_', ','), v])) : {} };
   if (!stay) openAdded(full);
   return full;
 }
@@ -500,6 +521,7 @@ function subtitle() {
   if (isZw(P)) return groupName(P.group) + ' · Zweedse puzzel · ' + P.grid.length + ' × ' + P.grid[0].length + ' · ' + slots.length + ' omschrijvingen';
   const tot = Object.values(P.cl.a).filter(Boolean).length + Object.values(P.cl.d).filter(Boolean).length;
   const ok = slots.filter(s => clueOf(s) && !bad(s)).length;
+  if (isFi(P)) return groupName(P.group) + ' · Filippine · ' + ok + ' van ' + tot + ' omschrijvingen passen';
   return groupName(P.group) + ' · ' + P.grid.length + ' × ' + P.grid[0].length + (tot ? ' · ' + ok + ' van ' + tot + ' omschrijvingen passen' : '');
 }
 const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -507,7 +529,8 @@ function renderGrid() {
   const g = P.grid, el = $('#grid'); el.style.setProperty('--c', cols(g));
   const nums = {}, wrong = new Set();
   const sg = new Set();
-  const zw = isZw(P), cd = isCd(P), zc = {};
+  const zw = isZw(P), cd = isNum(P), fi = isFi(P), zc = {}, lab = {}, we = new Set(), br = new Set(fi ? P.bar : []);
+  el.classList.toggle('fi', fi); if (fi) for (const s of slots) { lab[s.r + ',' + (s.c - 1)] = s.num; const e = wordEnds(clueOf(s), s.cells.length); s.cells.forEach((x, i) => { if (e.has(i)) we.add(x + ''); }); }
   for (const s of slots) { const k = s.r + ',' + s.c; if (!zw && !cd && !nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); if (zw) (zc[s.zr + ',' + s.zc] = zc[s.zr + ',' + s.zc] || []).push(s); }
   const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
   const sol = (zw && P.sol) || {};
@@ -515,12 +538,13 @@ function renderGrid() {
   for (let r = 0; r < rows(g); r++) for (let c = 0; c < cols(g); c++) {
     const k = r + ',' + c, b = g[r][c] === '#'; let cl = 'cell';
     if (b && zc[k]) { h += '<div class="cell zc" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + zc[k].map(s => '<div' + (s === act ? ' class="on"' : '') + '>' + esc(clueOf(s)) + '<em>' + zwArrow(s) + '</em></div>').join('') + '</div>'; continue; }
-    if (!b && sol[k]) cl += ' so';
+    if (!b && (sol[k] || br.has(k))) cl += ' so';
+    if (we.has(k)) cl += ' we';
     if (cd && !b) { nums[k] = cdNum(r, c) || ''; if (locked(r, c)) cl += ' gv'; }
     if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
     if (sg.has(k)) cl += ' sg';
     if (!b && fill(r, c).length > 1) cl += ' ij';
-    h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c))) + (sol[k] ? '<b class="sn">' + sol[k] + '</b>' : '')) + '</div>';
+    h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? lab[k] || '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c))) + (sol[k] ? '<b class="sn">' + sol[k] + '</b>' : '')) + '</div>';
   }
   el.innerHTML = h; paintOthers(); renderSol(); syncInk();
 }
@@ -536,13 +560,19 @@ function renderSol() {
     h += '</div><div class="abc">' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(ch => '<span' + (used[ch] ? ' class="x"' : '') + '>' + ch + '</span>').join('') + '</div>';
     bx.innerHTML = h; bx.hidden = false; return;
   }
+  if (isFi(P)) { // letters uit de balk: per kolom van boven naar beneden, of bij een schuine balk per regel
+    const cells = P.bar.map(k => k.split(',').map(Number)), cs = [...new Set(cells.map(x => x[1]))].sort((a, b) => a - b), up = cs.length <= 3;
+    const line = l => l.map(([r, c]) => '<span data-r="' + r + '" data-c="' + c + '">' + esc(fill(r, c)) + '</span>').join('');
+    bx.hidden = !cells.length; if (!cells.length) { bx.textContent = ''; return; }
+    bx.innerHTML = '<b>Oplossing</b>' + (up ? cs.map(c => '<div class="fil">' + line(cells.filter(x => x[1] === c).sort((a, b) => a[0] - b[0])) + '</div>').join('') : '<div class="fil">' + line(cells.sort((a, b) => a[0] - b[0] || a[1] - b[1])) + '</div>'); return;
+  }
   const list = isZw(P) && P.sol ? Object.entries(P.sol).sort((a, b) => a[1] - b[1]) : [];
   bx.hidden = !list.length; if (!list.length) { bx.textContent = ''; return; }
   bx.innerHTML = '<b>Oplossing</b>' + list.map(([k, n]) => { const [r, c] = k.split(',').map(Number); return '<span data-r="' + r + '" data-c="' + c + '"><i>' + n + '</i>' + esc(fill(r, c)) + '</span>'; }).join('');
 }
 function renderClues() {
   const box = $('#clues'); box.innerHTML = '';
-  const noList = (isZw(P) && !edit) || isCd(P); // Zweedse puzzel: omschrijvingen staan al in het rooster en in de balk
+  const noList = (isZw(P) || isCd(P)) && !edit; // Zweedse puzzel: omschrijvingen staan al in het rooster en in de balk
   if (box.hidden !== noList) { box.hidden = noList; box.parentElement.classList.toggle('nolist', noList); requestAnimationFrame(() => applyZoom(zoom)); } if (noList) return;
   const act = edit ? null : slotAt(cur.r, cur.c, dir);
   if (edit && !P.demo) {
@@ -551,7 +581,8 @@ function renderClues() {
     i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Puzzel'; $('#title').textContent = P.title; metaChanged(); };
     box.appendChild(i);
   }
-  for (const [d, name] of [['a', 'Horizontaal'], ['d', 'Verticaal']]) {
+  if (isCd(P)) return; // codekraker heeft geen omschrijvingen
+  for (const [d, name] of isFi(P) ? [['a', 'Omschrijvingen']] : [['a', 'Horizontaal'], ['d', 'Verticaal']]) {
     const h = document.createElement('h2'); h.textContent = name; box.appendChild(h);
     const ul = document.createElement('ul'); ul.className = 'cl';
     for (const s of slots.filter(x => x.dir === d)) {
@@ -560,6 +591,7 @@ function renderClues() {
       if (edit) {
         const ta = document.createElement('textarea'); ta.value = clueOf(s); ta.placeholder = 'Omschrijving';
         ta.oninput = () => { P.cl[d][s.num] = ta.value; if (isZw(P)) P.zw[+s.num - 1].t = ta.value; metaChanged(); }; li.appendChild(ta);
+        if (isFi(P)) { const rw = document.createElement('div'); rw.className = 'fied'; rw.append(s.cells.length + ' vakjes'); for (const [tx, d2] of [['− vakje', -1], ['+ vakje', 1]]) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.textContent = tx; bt.disabled = d2 < 0 && s.cells.length < 2; bt.onclick = () => fiLen(s.r, d2); rw.appendChild(bt); } li.appendChild(rw); }
       } else {
         const sp = document.createElement('span'), t = clueOf(s);
         if (t) sp.textContent = t; else { const e = document.createElement('em'); e.textContent = '(geen omschrijving)'; sp.appendChild(e); }
@@ -579,7 +611,7 @@ function renderClues() {
     const h = document.createElement('h2'); h.textContent = 'Niet in het rooster gevonden (' + lo.length + ')'; box.appendChild(h);
     const n = document.createElement('p'); n.className = 'n'; n.textContent = 'Voor deze nummers is geen beginvakje in het rooster. Herstel het rooster via Bewerken: de nummering past zich vanzelf aan.'; box.appendChild(n);
     const ul = document.createElement('ul'); ul.className = 'cl';
-    for (const c of lo) { const li = document.createElement('li'), b = document.createElement('b'), sp = document.createElement('span'); b.textContent = c.num + (c.dir === 'a' ? 'H' : 'V'); sp.textContent = c.text; li.append(b, sp); ul.appendChild(li); }
+    for (const c of lo) { const li = document.createElement('li'), b = document.createElement('b'), sp = document.createElement('span'); b.textContent = c.num + (isFi(P) ? '' : c.dir === 'a' ? 'H' : 'V'); sp.textContent = c.text; li.append(b, sp); ul.appendChild(li); }
     box.appendChild(ul);
   }
   const c = box.querySelector('li.cur'); if (c && matchMedia('(min-width:860px)').matches) c.scrollIntoView({ block: 'nearest' });
@@ -590,7 +622,8 @@ function renderBar() {
     bar.classList.add('edit'); $('#bSug').hidden = true;
     const n = slots.filter(bad).length, lo = looseClues().length;
     if (isZw(P)) { bt.textContent = 'Bewerkmodus: pas de omschrijvingen aan in de lijst. Bij een Zweedse puzzel blijven de vakjes zoals ze gescand zijn.'; return; }
-    if (isCd(P)) { bt.textContent = 'Bewerkmodus: je kunt de naam aanpassen, de puzzel verplaatsen of verwijderen. De vakjes en cijfers blijven zoals ze gescand zijn.'; return; }
+    if (isCd(P)) { bt.textContent = 'Bewerkmodus: je kunt de naam aanpassen, de puzzel verplaatsen of verwijderen. Klopt een cijfer niet? Tik op het vakje om het te veranderen.'; return; }
+    if (isFi(P)) { bt.textContent = 'Bewerkmodus: tik op een vakje om het cijfer te veranderen. In de lijst pas je de omschrijvingen en het aantal vakjes aan.'; return; }
     bt.textContent = 'Bewerkmodus: tik op vakjes om ze zwart of wit te maken. ' + (n || lo ? 'Rood = lengte klopt niet met de omschrijving (' + n + ' woorden' + (lo ? ', ' + lo + ' nummers ontbreken' : '') + ').' : 'Alle omschrijvingen passen.'); return;
   }
   const s = slotAt(cur.r, cur.c, dir);
@@ -647,7 +680,7 @@ function setKbd(on) {
 }
 function keepVisible() { if (!kbdOpen) return; requestAnimationFrame(() => { const el = $('#grid .cell.a'); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); }
 /* ---------- zoomen op het rooster (los van de pagina) ---------- */
-const ZMIN = 1, ZMAX = 4;
+const ZMIN = 1, ZMAX = 4, zmax = () => P && P.grid ? Math.max(ZMAX, Math.min(8, cols(P.grid) / 7)) : ZMAX; // brede puzzels mogen verder inzoomen
 let zoom = Math.min(ZMAX, Math.max(ZMIN, +local.zoom || 1));
 const zvp = $('#zvp'), wrapEl = $('#wrap');
 const wide = () => matchMedia('(min-width:860px)').matches;
@@ -662,14 +695,14 @@ function baseWidth() {
 function headerHeight() { const h = document.querySelector('header'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); }
 function applyZoom(z, cx, cy) {
   headerHeight();
-  z = Math.min(ZMAX, Math.max(ZMIN, z));
+  z = Math.min(zmax(), Math.max(ZMIN, z));
   const { avail, base } = baseWidth(), old = zoom, r = zvp.getBoundingClientRect();
   const ox = cx == null ? r.width / 2 : cx - r.left, oy = cy == null ? r.height / 2 : cy - r.top;
   const px = zvp.scrollLeft + ox, py = zvp.scrollTop + oy;
   zoom = z;
   if (z <= 1.001) { zoom = 1; zvp.classList.remove('zoomed'); zvp.style.width = ''; wrapEl.style.width = wide() ? base + 'px' : ''; }
   else { zvp.classList.add('zoomed'); wrapEl.style.width = Math.round(base * z) + 'px'; zvp.style.width = Math.round(Math.min(avail, base * z)) + 'px'; const k = zoom / old; zvp.scrollLeft = px * k - ox; zvp.scrollTop = py * k - oy; }
-  $('#zLbl').textContent = Math.round(zoom * 100) + '%'; $('#bZoomOut').disabled = zoom <= 1; $('#bZoomIn').disabled = zoom >= ZMAX; $('#bZoomFit').hidden = zoom <= 1;
+  $('#zLbl').textContent = Math.round(zoom * 100) + '%'; $('#bZoomOut').disabled = zoom <= 1; $('#bZoomIn').disabled = zoom >= zmax(); $('#bZoomFit').hidden = zoom <= 1;
   local.zoom = zoom; store.set(local); renderPop();
 }
 function centerCell(smooth) {
@@ -711,7 +744,9 @@ $('#grid').addEventListener('click', e => {
   if (Date.now() - pinchedAt < 400) return;
   const el = e.target.closest('.cell'); if (!el) return;
   const r = +el.dataset.r, c = +el.dataset.c;
-  if (edit && (isZw(P) || isCd(P))) return;
+  if (edit && isNum(P)) { if (P.grid[r][c] !== '#') editNum(r, c); return; }
+  if (edit && isZw(P)) return;
+  if (isFi(P) && P.grid[r][c] === '#') { const w = slots.find(s => s.r === r && s.c - 1 === c); if (w) { cur = { r: w.r, c: w.c }; dir = 'a'; lastI = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; } }
   if (P.grid[r][c] === '#' && isZw(P)) { // tik op een omschrijvingsvakje: kies die omschrijving (bij twee: om en om)
     const here = slots.filter(s => s.zr === r && s.zc === c);
     if (here.length) { const a = slotAt(cur.r, cur.c, dir), i = here.indexOf(a), s = here[(i + 1) % here.length]; cur = { r: s.r, c: s.c }; dir = s.dir; popFor = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; }
@@ -723,6 +758,18 @@ $('#grid').addEventListener('click', e => {
   if (P.grid[r][c] === '#') { popFor = null; renderPop(); return; }
   selectCell(r, c);
 });
+function editNum(r, c) { // bewerken: cijfer in een vakje van een codekraker of filippine
+  const k = r + ',' + c, fi = isFi(P), old = cdNum(r, c), inBar = fi && P.bar.includes(k);
+  const v = prompt(fi ? 'Cijfer in dit vakje (leeg = geen cijfer). Zet er een * achter als het vakje in de gekleurde balk ligt.' : 'Cijfer in dit vakje', (old || '') + (inBar ? '*' : '')); if (v === null) return;
+  const m = v.trim().match(/^(\d{0,2})\s*(\*?)$/), n = m ? +m[1] : 0; if (!m || (!fi && !n)) return;
+  if (fi) { const w = P.fw[r], i = c - 1 - w.s; w.t[i] = n; w.b = w.b.filter(x => x !== i); if (m[2]) w.b.push(i); fiDerive(P); } else P.num[k] = n;
+  if (n !== old) { const same = n && Object.keys(P.num).find(q => q !== k && P.num[q] === n && P.fills[q]); if (same) setFill(k, P.fills[same]); else if (n && old && P.fills[k]) setFill(k, ''); }
+  slots = buildSlots(P); metaChanged(); renderAll();
+}
+function fiLen(r, d) { // bewerken: vakje erbij of eraf aan het eind van een regel
+  const w = P.fw[r]; if (d > 0) w.t.push(0); else { const i = w.t.length - 1, k = r + ',' + (1 + w.s + i); if (i < 1) return; w.t.pop(); w.b = w.b.filter(x => x !== i); if (P.fills[k]) setFill(k, ''); }
+  fiDerive(P); slots = buildSlots(P); metaChanged(); const y = scrollY; renderAll(); scrollTo(0, y);
+}
 function selectCell(r, c) {
   lastI = null;
   if (r === cur.r && c === cur.c) { const o = dir === 'a' ? 'd' : 'a'; if (slotAt(r, c, o)) dir = o; }
@@ -857,7 +904,7 @@ $('#bClear').onclick = async function () {
   }
   if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Alles wordt gewist'; setTimeout(() => { delete this.dataset.sure; renderProg(); }, 3000); return; }
   delete this.dataset.sure;
-  const keep = isCd(P) ? cdGivenCells(P) : {};
+  const keep = isNum(P) ? cdGivenCells(P) : {};
   P.fills = Object.fromEntries(Object.entries(keep).map(([k, v]) => [k.replace('_', ','), v])); if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: keep }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: keep }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
   renderAll();
 };
@@ -888,7 +935,7 @@ function sugUnits(text) { // letters per vakje; in Nederlandse puzzels is IJ alt
 function renderSug() {
   if (sugAsking) return;
   const s = curSugSlot(); if (!s) { closeSug(); return; }
-  $('#sugH').textContent = isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+  $('#sugH').textContent = isFi(P) ? 'Suggesties voor nummer ' + s.num : isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
   $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
   $('#sugIn').maxLength = Math.max(s.cells.length + 6, 12); $('#sugIn').placeholder = s.cells.length + ' letters';
   const ul = $('#sugList'); ul.textContent = '';
@@ -1118,6 +1165,6 @@ else {
 initScan({
   scanUrl: SCAN_URL, auth: () => auth, isAnon, groups: () => groups, addTarget: () => addTarget,
   local: () => local, saveLocal: () => store.set(local), computeSlots, enumLen,
-  addPuzzle, openAdded, go,
+  addPuzzle, openAdded, go, fiMake: (title, fw, cl, given) => fiDerive({ type: 'fi', title, fw, cl, given: given || {} }),
   showLogin: () => { go('#menu'); setTimeout(() => { const a = document.querySelector('.acct'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150); },
 });

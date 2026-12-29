@@ -231,7 +231,7 @@ function renderStart() {
   for (const g of A.groups()) { const b = el('button', 'btn' + (SC.dest === g.code ? ' on' : ''), g.name); b.type = 'button'; b.onclick = () => { SC.dest = g.code; renderStart(); }; chips.appendChild(b); }
   box.appendChild(chips);
   const kl = el('label', 'note kindl', 'Soort puzzel'), kinds = el('select', 'txt'); kinds.id = 'scKind';
-  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel'], ['cd', 'Codekraker']]) { const o = el('option', '', l); o.value = v; kinds.appendChild(o); }
+  for (const [v, l] of [['cr', 'Cryptogram of kruiswoord'], ['zw', 'Zweedse puzzel'], ['cd', 'Codekraker'], ['fi', 'Filippine']]) { const o = el('option', '', l); o.value = v; kinds.appendChild(o); }
   kinds.value = SC.kind; kinds.onchange = () => { SC.kind = kinds.value; renderStart(); $('#scKind').focus(); };
   kl.appendChild(kinds); box.appendChild(kl);
   const seg = el('div', 'seg');
@@ -249,7 +249,7 @@ function renderStart() {
   };
   if (SC.kind === 'zw') mk('zw', 'Foto van de puzzel', 'De omschrijvingen staan in de vakjes. Fotografeer recht van boven, met goed licht.');
   else if (SC.kind === 'cd') mk('cd', 'Foto van de puzzel', 'Fotografeer het rooster en de codetabel samen, recht van boven, met goed licht.');
-  else { mk('one', 'Eén foto', 'Rooster en omschrijvingen staan op dezelfde foto'); mk('sep', 'Aparte foto\'s', 'Eerst het rooster, daarna de omschrijvingen'); }
+  else { mk('one', 'Eén foto', 'Rooster en omschrijvingen staan op dezelfde foto'); mk('sep', 'Aparte foto\'s', 'Eerst het rooster, daarna de omschrijvingen'); if (SC.kind === 'fi') box.appendChild(el('p', 'note', 'Zorg dat de kleine cijfers in de vakjes en de gekleurde balk goed te zien zijn.')); }
   box.appendChild(big);
   box.appendChild(el('p', 'note', 'De foto\'s worden alleen gebruikt om de puzzel te lezen en niet bewaard.' + (SC.limit ? ' Vandaag nog ' + SC.left + ' van ' + SC.limit + ' leesstappen (een puzzel kost er meestal 4 tot 7).' : '')));
   ui.btns([['Annuleren', quit]]);
@@ -293,7 +293,7 @@ async function startRead() {
   try { const l = A.local(); l.lastDest = SC.dest; A.saveLocal(); } catch (e) {}
   $('#scUI').textContent = '';
   const clueParts = []; for (const c of SC.clues) clueParts.push(await crop(c.img, c.box, 2400, .88));
-  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim(), kind: SC.mode === 'zw' || SC.mode === 'cd' ? SC.mode : 'cr' });
+  await readPuzzle(SC.grid.img, SC.grid.box, clueParts, SC.dest, { name: SC.name.trim(), kind: SC.mode === 'zw' || SC.mode === 'cd' ? SC.mode : SC.kind === 'fi' ? 'fi' : 'cr' });
 }
 
 /* ---------- op de achtergrond en tussentijds bewaren ---------- */
@@ -310,7 +310,7 @@ function bgBar(text, btn, fn, extra) {
 }
 function toForeground() { bgMode = false; bgBar(null); open(); }
 const SCAN_KEY = 'puzzelapp.scan';
-function saveScan(dest, st) { try { localStorage.setItem(SCAN_KEY, JSON.stringify({ dest, t: Date.now(), name: st.name || '', C: st.C || null, best: st.best ? { grid: st.best.grid } : null })); } catch (e) {} }
+function saveScan(dest, st) { try { localStorage.setItem(SCAN_KEY, JSON.stringify({ dest, t: Date.now(), name: st.name || '', kind: st.kind || 'cr', C: st.C || null, best: st.best ? { grid: st.best.grid } : null })); } catch (e) {} }
 function loadScan() { try { const x = JSON.parse(localStorage.getItem(SCAN_KEY)); if (x && x.C && Date.now() - x.t < 7 * 864e5) return x; } catch (e) {} return null; }
 function clearScan() { try { localStorage.removeItem(SCAN_KEY); } catch (e) {} }
 function makePuzzle(C, grid, st) {
@@ -327,7 +327,7 @@ export function offerResume() {
     const go = async cam => {
       const f = await pickFile(cam); if (!f) return; let img; try { img = await loadImg(f); } catch (e) { return; }
       const box = await pickBox(img, 'Foto van het rooster', 'Sleep eventueel een kader om het rooster.'); if (box === false) return offerResume(), close();
-      readPuzzle(img, box, [], x.dest, { C: x.C, missDone: true, name: x.name });
+      readPuzzle(img, box, [], x.dest, { C: x.C, missDone: true, name: x.name, kind: x.kind });
     };
     ui.btns([['Foto maken', () => go(true), true], ['Uit galerij', () => go(false)], ['Weggooien', () => { clearScan(); close(); }]]);
   }, ['Weggooien', () => { clearScan(); bgBar(null); }]);
@@ -484,11 +484,100 @@ async function readCd(img, box, opt, say, st) {
   return { type: 'cd', title, grid: Z.grid, num: Z.num, given: Z.given, cl: { a: {}, d: {} } };
 }
 
+/* ---------- filippine lezen ---------- */
+const FI_CLUES = `These images show the clues of a Dutch "filippine" (a word puzzle in which every numbered clue has its answer on its own row). The clues form ONE numbered list, possibly spread over several images or columns. There is no across/down.
+Transcribe EVERY clue, verbatim, in the original language, including the enumeration in parentheses like (4,11,6). A clue often wraps over several printed lines: join them into one line. If the clues are marked with letters, use A = 1, B = 2, and so on.
+Output format, one clue per line, nothing else:
+TITLE|<puzzle title if printed, else empty>
+H|<number>|<clue text>
+Do not solve, translate or comment.`;
+function fiPrompt(cl) {
+  return `These images show the grid of a Dutch "filippine": every numbered answer has its own horizontal row of cells. Rows start at different positions, so the grid has a ragged left and right edge. Many cells hold a small printed number: cells with the same number get the same letter. Usually some cells are coloured or outlined and form a bar, often one vertical column: there the solution appears.
+Image 1 is the whole grid. Images 2 to 5 are enlarged, overlapping quarters of it (top-left, top-right, bottom-left, bottom-right): use them to read the small numbers. The answers may be printed in two blocks next to each other.
+
+The clue numbers with their answer lengths (= number of cells in the row): ${Object.entries(cl).map(([n, t]) => { const L = A.enumLen(t); return n + (L ? '(' + L + ')' : ''); }).join(', ')}
+
+Output this, and nothing else:
+BAR|V if the coloured cells form one straight vertical column in each block, BAR|X if they lie in another pattern, BAR|0 if there are no coloured cells.
+then one line per answer row, in order of clue number:
+W|<clue number>|<start>|<cells>
+  <start> = the column of the first cell of the row, counting columns from 1 at the leftmost cell of that block.
+  <cells> = one token per cell from left to right, separated by single spaces: the number printed in the cell, or . if it holds no number. Add * to the token if the cell is part of the coloured bar (12* or .*). If a letter is already given in the cell, write it after the number (12E).
+The clue number printed in front of a row is not a cell. Count the cells of every row carefully and compare with the answer length above. Do not solve the puzzle and do not add comments.`;
+}
+export function parseFi(t) {
+  const words = [], given = {}; let bar = '0';
+  for (const raw of String(t).split('\n')) {
+    const l = raw.trim(); let m;
+    if ((m = l.match(/^BAR\s*\|\s*([VX0])/i))) bar = m[1].toUpperCase();
+    else if ((m = l.match(/^W\s*\|\s*(\d+)\s*\|\s*(-?\d+)\s*\|\s*(.+)$/i))) {
+      const w = { n: +m[1], s: +m[2] - 1, t: [], b: [] };
+      for (const tok of m[3].trim().split(/\s+/)) {
+        const q = tok.match(/^(\d{1,2}|\.)([A-Za-z])?(\*)?$/); if (!q) continue;
+        const n = q[1] === '.' ? 0 : +q[1]; if (q[3]) w.b.push(w.t.length); if (n && q[2]) given[n] = q[2].toUpperCase(); w.t.push(n);
+      }
+      if (w.t.length && !words.some(x => x.n === w.n)) words.push(w);
+    }
+  }
+  if (!words.length) throw new Error('filippine niet herkend');
+  return { bar, words, given };
+}
+export function checkFi(Z, cl, enumLen) {
+  const probs = []; const max = Math.max(...Z.words.map(w => w.b.length));
+  for (const n in cl) {
+    const w = Z.words.find(x => x.n === +n), L = enumLen(cl[n]);
+    if (!w) { probs.push('Clue ' + n + (L ? ' (' + L + ' cells)' : '') + ' has no W line.'); continue; }
+    if (L && w.t.length !== L) probs.push('Row ' + n + ': the answer has ' + L + ' letters, but you gave ' + w.t.length + ' cells.');
+    if (Z.bar === 'V' && !w.b.length) probs.push('Row ' + n + ': no cell is marked with * although the bar is a vertical column.');
+  }
+  for (const w of Z.words) if (!cl[w.n]) probs.push('Row ' + w.n + ' has no clue with that number.');
+  if (Z.bar !== '0' && !max) probs.push('You reported a bar, but no cell is marked with *.');
+  return { score: probs.length, problems: probs };
+}
+// regels onder elkaar zetten; bij een rechte balk bepaalt de balk zelf de plaats, dat is betrouwbaarder dan getelde kolommen
+export function layoutFi(Z, cl, enumLen) {
+  const words = Z.words.filter(w => cl[w.n] || w.t.length > 1).map(w => ({ n: w.n, s: w.s, t: w.t.slice(), b: w.b.slice() }));
+  for (const n in cl) if (!words.some(w => w.n === +n)) { const L = enumLen(cl[n]); if (L) words.push({ n: +n, s: null, t: Array(L).fill(0), b: [] }); }
+  words.sort((a, b) => a.n - b.n);
+  const max = Math.max(0, ...words.map(w => w.b.length));
+  if (Z.bar === '0' || !max) for (const w of words) w.s = 0;
+  else if (Z.bar === 'V') {
+    const ref = words.find(w => w.b.length === max), cols = ref.b.map(i => i - ref.b[0]); // kolommen van de balk(en), de eerste is 0
+    for (const w of words) if (w.b.length === max) w.x = -w.b[0];
+    const d = words.filter(w => w.x != null && w.s != null).map(w => w.x - w.s).sort((a, b) => a - b), mid = d.length ? d[d.length >> 1] : 0;
+    for (const w of words) if (w.x == null) {
+      const guess = w.s == null ? 0 : w.s + mid;
+      w.x = w.b.length ? cols.map(c => c - w.b[0]).sort((a, b) => Math.abs(a - guess) - Math.abs(b - guess))[0] : guess;
+    }
+    for (const w of words) { w.s = w.x; delete w.x; }
+  } else for (const w of words) if (w.s == null) w.s = 0;
+  const min = Math.min(...words.map(w => w.s)); for (const w of words) w.s -= min;
+  return words;
+}
+function fiText(Z) { return ['BAR|' + Z.bar, ...Z.words.map(w => 'W|' + w.n + '|' + (w.s + 1) + '|' + w.t.map((n, i) => (n || '.') + (n && Z.given[n] ? Z.given[n] : '') + (w.b.includes(i) ? '*' : '')).join(' '))].join('\n'); }
+async function readFi(img, box, C, opt, say, st) {
+  const cl = { ...C.cl.a }, title = (st.name || C.title || ('Filippine ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100);
+  if (!st.fi) {
+    const imgs = await zwImages(img, box), pr = fiPrompt(cl); say('Regels lezen', 'nadenken…');
+    const count = ({ text }) => { const n = (text.match(/^W\|/gm) || []).length; say('Regels lezen', n ? n + ' van ' + Object.keys(cl).length : 'nadenken…'); };
+    const r = await sample(pr, opt(imgs, count));
+    let Z = parseFi(r.text), chk = checkFi(Z, cl, A.enumLen);
+    for (let i = 0; i < 2 && chk.score > 0; i++) {
+      say('Regels controleren (' + (i + 1) + ')', chk.problems.length + ' punten kloppen niet');
+      try {
+        const r2 = await sample(pr + '\n\nYou already transcribed this puzzle once:\n' + fiText(Z) + '\n\nChecking it gives these problems:\n' + chk.problems.slice(0, 60).map(x => '- ' + x).join('\n') + '\n\nLook at the images again and output the complete corrected transcription in the same format.', opt(imgs, count));
+        const Z2 = parseFi(r2.text), c2 = checkFi(Z2, cl, A.enumLen); if (c2.score < chk.score) { Z = Z2; chk = c2; } else break;
+      } catch (e) { if (ctl.signal.aborted || e.code === 'quota') throw e; break; }
+    }
+    st.fi = Z;
+  }
+  return A.fiMake(title, layoutFi(st.fi, cl, A.enumLen), { a: cl, d: {} }, st.fi.given);
+}
+
 /* ---------- stap 3: lezen ---------- */
 async function readPuzzle(gImg, gBox, clueParts, dest, st) {
   st = st || {}; lastScan = { gImg, gBox, clueParts, dest, st };
   open(); ui.hideFrame(); $('#scUI').textContent = '';
-  const gridCrop = st.kind === 'zw' || st.kind === 'cd' ? null : await crop(gImg, gBox, 2400, .92);
   ctl = new AbortController(); scanBusy = true; keepAwake(true);
   let phase = 'Omschrijvingen lezen', detail = '';
   const upd = () => {
@@ -504,16 +593,23 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
     else {
     const clueImgs = clueParts.map(x => x.blob);
     if (!st.C) {
-      let c = await sample(CLUE_PROMPT, opt(clueImgs, ({ text }) => { const n = (text.match(/^[HV]\|/gm) || []).length; if (n) { detail = n + ' gevonden'; upd(); } }));
+      const CP = st.kind === 'fi' ? FI_CLUES : CLUE_PROMPT;
+      let c = await sample(CP, opt(clueImgs, ({ text }) => { const n = (text.match(/^[HV]\|/gm) || []).length; if (n) { detail = n + ' gevonden'; upd(); } }));
       let clueText = c.text;
       for (let i = 0; i < 3 && c.truncated; i++) {
         phase = 'Omschrijvingen lezen (vervolg)'; upd();
-        c = await sample([{ role: 'user', content: CLUE_PROMPT }, { role: 'assistant', content: clueText }, { role: 'user', content: 'Your answer was cut off. Continue exactly after the last complete clue line, same format, without repeating earlier lines.' }], opt(clueImgs));
+        c = await sample([{ role: 'user', content: CP }, { role: 'assistant', content: clueText }, { role: 'user', content: 'Your answer was cut off. Continue exactly after the last complete clue line, same format, without repeating earlier lines.' }], opt(clueImgs));
         clueText += '\n' + c.text;
       }
-      st.C = parseClues(clueText); saveScan(dest, st);
+      st.C = parseClues(clueText);
+      // alleen horizontale omschrijvingen: dan is het geen kruisend rooster maar een filippine
+      if (st.kind !== 'fi' && Object.keys(st.C.cl.a).length >= 6 && !Object.keys(st.C.cl.d).length) st.kind = 'fi';
+      saveScan(dest, st);
     }
     const C = st.C;
+    if (st.kind === 'fi') p = await readFi(gImg, gBox, C, opt, (a, b) => { phase = a; detail = b || ''; upd(); }, st);
+    else {
+    const gridCrop = await crop(gImg, gBox, 2400, .92);
     if (!st.best) {
       phase = 'Rooster lezen'; detail = ''; upd();
       const g = await sample(gridPrompt(C.cl), opt([gridCrop.blob], ({ text }) => { const n = (text.match(/^R\d+:/gm) || []).length; detail = n ? n + ' rijen' : 'nadenken…'; upd(); }));
@@ -539,6 +635,7 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
       st.missDone = true;
     }
     p = makePuzzle(C, grid, st);
+    }
     }
     phase = 'Opslaan'; detail = ''; upd();
     scanBusy = false; keepAwake(false); lastScan = null; clearScan();
