@@ -1,4 +1,6 @@
-:root{color-scheme:light dark;--bg:light-dark(#fff,#121417);--ink:light-dark(#111,#eceff3);--mute:light-dark(#5d6168,#9aa1ab);--line:light-dark(#111,#cfd4da);--acc:light-dark(#0a58ca,#6eb0ff)}
+/* geen light-dark(): browsers van voor 2024, zoals op e-readers, kennen dat niet en tonen dan geen achtergronden */
+:root{color-scheme:light dark;--bg:#fff;--ink:#111;--mute:#5d6168;--line:#111;--acc:#0a58ca}
+@media(prefers-color-scheme:dark){:root{--bg:#121417;--ink:#eceff3;--mute:#9aa1ab;--line:#cfd4da;--acc:#6eb0ff}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.6 "Libre Franklin",system-ui,sans-serif}
 main{max-width:720px;margin:0 auto;padding:24px 20px 64px}
