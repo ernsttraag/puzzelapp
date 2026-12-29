@@ -43,12 +43,36 @@ const isCd = p => !!p && p.type === 'cd';
    fw = regels: { n: nummer, s: aantal lege vakjes ervoor, t: cijfer per vakje (0 = geen), b: vakjes in de balk } */
 const isFi = p => !!p && p.type === 'fi';
 const isNum = p => isCd(p) || isFi(p);
+/* Met p.W (breedte) lopen de antwoorden achter elkaar door over de regels, met een zwart nummervakje ervoor;
+   p.so = regels van het oplossingsdiagram eronder: { t: cijfer per vakje, -1 = zwart } */
+const fiPos = p => { let k = 0; return p.fw.map(w => { const s = k; k += w.t.length + 1; return s; }); };
 function fiDerive(p) {
+  if (p.W) {
+    const W = p.W, rowsG = []; p.num = {}; p.bar = []; let line = '';
+    for (const w of p.fw) { line += '#' + '.'.repeat(w.t.length); }
+    for (let i = 0; i < line.length; i += W) rowsG.push(line.slice(i, i + W).padEnd(W, '#'));
+    const ps = fiPos(p); p.fw.forEach((w, j) => w.t.forEach((n, i) => { const k = ps[j] + 1 + i; if (n) p.num[(k / W | 0) + ',' + k % W] = n; }));
+    p.top = rowsG.length;
+    if (p.so && p.so.length) { rowsG.push('#'.repeat(W)); p.so.forEach((o, j) => { rowsG.push(Array.from({ length: W }, (_, c) => (o.t[c] == null || o.t[c] < 0) ? '#' : '.').join('')); o.t.forEach((n, c) => { if (n >= 0) { const k = (p.top + 1 + j) + ',' + c; p.bar.push(k); if (n) p.num[k] = n; } }); }); }
+    p.grid = rowsG; return p;
+  }
   const C = Math.max(3, ...p.fw.map(w => 1 + w.s + w.t.length)); p.num = {}; p.bar = [];
   p.grid = p.fw.map((w, r) => { w.t.forEach((n, i) => { if (n) p.num[r + ',' + (1 + w.s + i)] = n; }); w.b.forEach(i => p.bar.push(r + ',' + (1 + w.s + i))); return ('#'.repeat(1 + w.s) + '.'.repeat(w.t.length)).padEnd(C, '#'); });
   return p;
 }
-const fiSlots = p => p.fw.map((w, r) => ({ dir: 'a', r, c: 1 + w.s, num: String(w.n), cells: w.t.map((_, i) => [r, 1 + w.s + i]) }));
+const fiSlots = p => {
+  if (!p.W) return fiRows(p);
+  const W = p.W, ps = fiPos(p), xy = k => [k / W | 0, k % W];
+  const out = p.fw.map((w, j) => { const cells = w.t.map((_, i) => xy(ps[j] + 1 + i)); return { dir: 'a', r: cells[0][0], c: cells[0][1], num: String(w.n), cells, lab: xy(ps[j]) + '' }; });
+  let cur = null; (p.so || []).forEach((o, j) => { for (let c = 0; c < W; c++) { if (!(o.t[c] >= 0)) { cur = null; continue; } if (!cur) { cur = { dir: 'a', r: p.top + 1 + j, c, num: 'opl' + (out.length + 1), cells: [], sol: true }; out.push(cur); } cur.cells.push([p.top + 1 + j, c]); } });
+  return out;
+};
+const fiAt = (r, c) => { // vakje -> [lijst met cijfers, plaats, regel]
+  if (!P.W) return [P.fw[r].t, c - 1 - P.fw[r].s, P.fw[r]];
+  if (r > P.top) return [P.so[r - P.top - 1].t, c, null];
+  const k = r * P.W + c, ps = fiPos(P); let j = ps.length - 1; while (j > 0 && ps[j] > k) j--; return [P.fw[j].t, k - ps[j] - 1, P.fw[j]];
+};
+const fiRows = p => p.fw.map((w, r) => ({ dir: 'a', r, c: 1 + w.s, num: String(w.n), cells: w.t.map((_, i) => [r, 1 + w.s + i]) }));
 function wordEnds(t, len) { // plaatsen waar een woord eindigt, bijv. (4,11,6) -> 3 en 14
   const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/), out = new Set(); if (!m || enumLen(t) !== len) return out;
   let k = 0; for (const x of m[1].match(/\d+/g)) { k += +x; if (k < len) out.add(k - 1); } return out;
@@ -70,8 +94,8 @@ function zwArrow(s) {
   if (dr === 1 && dc === 0) return s.dir === 'd' ? '↓' : '↳';
   return s.dir === 'a' ? '→' : '↓';
 }
-const slotName = s => isFi(P) ? 'Nummer ' + s.num : (isZw(P) || isCd(P)) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
-const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}), ...(isCd(p) ? { type: 'cd', num: p.num, given: p.given || {} } : {}), ...(isFi(p) ? { type: 'fi', fw: p.fw, given: p.given || {} } : {}) });
+const slotName = s => s.sol ? 'Oplossing' : isFi(P) ? 'Nummer ' + s.num : (isZw(P) || isCd(P)) ? (s.dir === 'a' ? 'Horizontaal' : 'Verticaal') : s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+const pdoc = p => ({ title: p.title, grid: p.grid, cl: p.cl, ...(isZw(p) ? { type: 'zw', zw: p.zw, sol: p.sol || {} } : {}), ...(isCd(p) ? { type: 'cd', num: p.num, given: p.given || {} } : {}), ...(isFi(p) ? { type: 'fi', fw: p.fw, given: p.given || {}, W: p.W || 0, so: p.so || [] } : {}) });
 const clueOf = s => isCd(P) ? s.cells.map(([r, c]) => fill(r, c) || cdNum(r, c)).join(' · ') : (P.cl[s.dir] || {})[s.num] || '';
 function enumLen(t) { const m = String(t).match(/\(([\d\s,.\-–/]+)\)[\s.]*$/); if (!m) return 0; return (m[1].match(/\d+/g) || []).reduce((a, b) => a + +b, 0); }
 const bad = s => { const L = enumLen(clueOf(s)); return L > 0 && L !== s.cells.length; };
@@ -104,6 +128,7 @@ function cleanPuzzle(d) {
     out.type = 'fi'; out.cl.d = {}; out.given = {};
     out.fw = d.fw.slice(0, 100).map(w => { const t = (Array.isArray(w.t) ? w.t : []).slice(0, 60).map(n => +n > 0 && +n < 100 ? +n | 0 : 0); return { n: +w.n | 0, s: Math.min(60, Math.max(0, +w.s | 0)), t: t.length ? t : [0], b: (Array.isArray(w.b) ? w.b : []).map(i => +i | 0).filter(i => i >= 0 && i < t.length) }; });
     for (const [n, v] of Object.entries(d.given || {})) if (+n > 0 && /^[A-Z]$/.test(String(v).toUpperCase())) out.given[+n] = String(v).toUpperCase();
+    if (+d.W >= 3 && +d.W <= 60) { out.W = +d.W | 0; out.so = (Array.isArray(d.so) ? d.so : []).slice(0, 12).map(o => ({ t: (Array.isArray(o.t) ? o.t : []).slice(0, out.W).map(n => +n < 0 ? -1 : +n > 0 && +n < 100 ? +n | 0 : 0) })); }
     fiDerive(out);
   }
   return out;
@@ -201,7 +226,7 @@ function show(v, arg) {
   if (v === 'list') { setHead('Mijn puzzels', 'Alle puzzels uit je groepen'); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderList(); backTo = '#puzzels'; }
   if (v === 'groups') { setHead('Mijn groepen', ''); back.dataset.to = '#menu'; $('#backTxt').textContent = 'Menu'; renderGroups(); backTo = '#menu'; }
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
-  if (v === 'puzzle') { if (!wide()) zoom = isFi(P) ? Math.min(3, Math.max(1, Math.round(cols(P.grid) / 8) / 2)) : 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
+  if (v === 'puzzle') { if (!wide()) zoom = isFi(P) ? Math.min(3, Math.max(1, Math.round(cols(P.grid) / 6.5) / 2)) : 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
   $('#mInv').hidden = true;
   if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
@@ -434,7 +459,7 @@ function watchSpace(code) {
     sp.ready = true;
     if (P && !P.demo && P.group === code) {
       const d = sp.list.find(x => x.id === P.id);
-      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null, d.num || null, d.given || null, d.fw || null]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null, P.num || null, P.given || null, P.fw || null])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } if (isCd(d)) { P.type = 'cd'; P.num = d.num; P.given = d.given; } if (isFi(d)) { P.type = 'fi'; P.fw = d.fw; P.num = d.num; P.bar = d.bar; P.given = d.given; } load(P, true); } }
+      if (d && !metaDirty && !edit) { if (JSON.stringify([d.grid, d.cl, d.title, d.zw || null, d.sol || null, d.num || null, d.given || null, d.fw || null, d.W || 0, d.so || []]) !== JSON.stringify([P.grid, P.cl, P.title, P.zw || null, P.sol || null, P.num || null, P.given || null, P.fw || null, P.W || 0, P.so || []])) { P.grid = d.grid; P.cl = d.cl; P.title = d.title; if (isZw(d)) { P.type = 'zw'; P.zw = d.zw; P.sol = d.sol; } if (isCd(d)) { P.type = 'cd'; P.num = d.num; P.given = d.given; } if (isFi(d)) { P.type = 'fi'; P.fw = d.fw; P.W = d.W; P.so = d.so; P.top = d.top; P.num = d.num; P.bar = d.bar; P.given = d.given; } load(P, true); } }
       else if (!d && VIEW === 'puzzle') go(backTo || '#menu');
     }
     refresh();
@@ -530,7 +555,7 @@ function renderGrid() {
   const nums = {}, wrong = new Set();
   const sg = new Set();
   const zw = isZw(P), cd = isNum(P), fi = isFi(P), zc = {}, lab = {}, we = new Set(), br = new Set(fi ? P.bar : []);
-  el.classList.toggle('fi', fi); if (fi) for (const s of slots) { lab[s.r + ',' + (s.c - 1)] = s.num; const e = wordEnds(clueOf(s), s.cells.length); s.cells.forEach((x, i) => { if (e.has(i)) we.add(x + ''); }); }
+  el.classList.toggle('fi', fi); el.classList.toggle('rb', fi && !!P.W); if (fi) for (const s of slots) { if (s.sol) continue; lab[s.lab || s.r + ',' + (s.c - 1)] = s.num; const e = wordEnds(clueOf(s), s.cells.length); s.cells.forEach((x, i) => { if (e.has(i)) we.add(x + ''); }); }
   for (const s of slots) { const k = s.r + ',' + s.c; if (!zw && !cd && !nums[k]) nums[k] = s.num; if (edit && bad(s)) for (const x of s.cells) wrong.add(x + ''); if (!edit && sugList(s).length) sg.add(k); if (zw) (zc[s.zr + ',' + s.zc] = zc[s.zr + ',' + s.zc] || []).push(s); }
   const act = edit ? null : slotAt(cur.r, cur.c, dir), inw = new Set(act ? act.cells.map(x => x + '') : []);
   const sol = (zw && P.sol) || {};
@@ -541,7 +566,7 @@ function renderGrid() {
     if (!b && (sol[k] || br.has(k))) cl += ' so';
     if (we.has(k)) cl += ' we';
     if (cd && !b) { nums[k] = cdNum(r, c) || ''; if (locked(r, c)) cl += ' gv'; }
-    if (b) cl += ' k'; else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
+    if (b) cl += ' k' + (fi && P.W && r !== P.top ? ' kb' : ''); else if (edit) { if (wrong.has(k)) cl += ' x'; } else if (r === cur.r && c === cur.c) cl += ' a'; else if (inw.has(k)) cl += ' w';
     if (sg.has(k)) cl += ' sg';
     if (!b && fill(r, c).length > 1) cl += ' ij';
     h += '<div class="' + cl + '" data-r="' + r + '" data-c="' + c + '" role="gridcell">' + (b ? lab[k] || '' : (nums[k] ? '<i>' + nums[k] + '</i>' : '') + (fill(r, c).length > 1 ? '<span class="dg">' + esc(fill(r, c)) + '</span>' : esc(fill(r, c))) + (sol[k] ? '<b class="sn">' + sol[k] + '</b>' : '')) + '</div>';
@@ -560,6 +585,7 @@ function renderSol() {
     h += '</div><div class="abc">' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(ch => '<span' + (used[ch] ? ' class="x"' : '') + '>' + ch + '</span>').join('') + '</div>';
     bx.innerHTML = h; bx.hidden = false; return;
   }
+  if (isFi(P) && P.W) { bx.hidden = true; bx.textContent = ''; return; } // het oplossingsdiagram staat al onder de puzzel
   if (isFi(P)) { // letters uit de balk: per kolom van boven naar beneden, of bij een schuine balk per regel
     const cells = P.bar.map(k => k.split(',').map(Number)), cs = [...new Set(cells.map(x => x[1]))].sort((a, b) => a - b), up = cs.length <= 3;
     const line = l => l.map(([r, c]) => '<span data-r="' + r + '" data-c="' + c + '">' + esc(fill(r, c)) + '</span>').join('');
@@ -585,13 +611,13 @@ function renderClues() {
   for (const [d, name] of isFi(P) ? [['a', 'Omschrijvingen']] : [['a', 'Horizontaal'], ['d', 'Verticaal']]) {
     const h = document.createElement('h2'); h.textContent = name; box.appendChild(h);
     const ul = document.createElement('ul'); ul.className = 'cl';
-    for (const s of slots.filter(x => x.dir === d)) {
+    for (const s of slots.filter(x => x.dir === d && !x.sol)) {
       const li = document.createElement('li');
       const b = document.createElement('b'); b.textContent = isZw(P) ? zwArrow(s) : s.num; li.appendChild(b);
       if (edit) {
         const ta = document.createElement('textarea'); ta.value = clueOf(s); ta.placeholder = 'Omschrijving';
         ta.oninput = () => { P.cl[d][s.num] = ta.value; if (isZw(P)) P.zw[+s.num - 1].t = ta.value; metaChanged(); }; li.appendChild(ta);
-        if (isFi(P)) { const rw = document.createElement('div'); rw.className = 'fied'; rw.append(s.cells.length + ' vakjes'); for (const [tx, d2] of [['− vakje', -1], ['+ vakje', 1]]) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.textContent = tx; bt.disabled = d2 < 0 && s.cells.length < 2; bt.onclick = () => fiLen(s.r, d2); rw.appendChild(bt); } li.appendChild(rw); }
+        if (isFi(P)) { const rw = document.createElement('div'); rw.className = 'fied'; rw.append(s.cells.length + ' vakjes'); for (const [tx, d2] of [['− vakje', -1], ['+ vakje', 1]]) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.textContent = tx; bt.disabled = d2 < 0 && s.cells.length < 2; bt.onclick = () => fiLen(s.num, d2); rw.appendChild(bt); } li.appendChild(rw); }
       } else {
         const sp = document.createElement('span'), t = clueOf(s);
         if (t) sp.textContent = t; else { const e = document.createElement('em'); e.textContent = '(geen omschrijving)'; sp.appendChild(e); }
@@ -628,7 +654,7 @@ function renderBar() {
   }
   const s = slotAt(cur.r, cur.c, dir);
   if (!s) bt.textContent = 'Tik op een vakje om te beginnen.';
-  else { const b = document.createElement('b'); b.textContent = slotName(s); const t = document.createElement('span'); t.textContent = clueOf(s) || '(geen omschrijving)'; bt.append(b, t); }
+  else { const b = document.createElement('b'); b.textContent = slotName(s); const t = document.createElement('span'); t.textContent = clueOf(s) || (s.sol ? 'Vult zich vanzelf in met de letters uit de puzzel.' : '(geen omschrijving)'); bt.append(b, t); }
   $('#bType').disabled = ro; requestAnimationFrame(barHeight);
   const sb = $('#bSug'); sb.hidden = !s; if (s) { const n = sugList(s).length; sb.textContent = n ? 'Suggesties (' + n + ')' : 'Suggestie'; sb.classList.toggle('has', !!n); }
 }
@@ -746,7 +772,7 @@ $('#grid').addEventListener('click', e => {
   const r = +el.dataset.r, c = +el.dataset.c;
   if (edit && isNum(P)) { if (P.grid[r][c] !== '#') editNum(r, c); return; }
   if (edit && isZw(P)) return;
-  if (isFi(P) && P.grid[r][c] === '#') { const w = slots.find(s => s.r === r && s.c - 1 === c); if (w) { cur = { r: w.r, c: w.c }; dir = 'a'; lastI = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; } }
+  if (isFi(P) && P.grid[r][c] === '#') { const w = slots.find(s => s.lab ? s.lab === r + ',' + c : !P.W && s.r === r && s.c - 1 === c); if (w) { cur = { r: w.r, c: w.c }; dir = 'a'; lastI = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; } }
   if (P.grid[r][c] === '#' && isZw(P)) { // tik op een omschrijvingsvakje: kies die omschrijving (bij twee: om en om)
     const here = slots.filter(s => s.zr === r && s.zc === c);
     if (here.length) { const a = slotAt(cur.r, cur.c, dir), i = here.indexOf(a), s = here[(i + 1) % here.length]; cur = { r: s.r, c: s.c }; dir = s.dir; popFor = null; renderAll(); sendPresence(); if (typing()) focusKb(); return; }
@@ -760,15 +786,21 @@ $('#grid').addEventListener('click', e => {
 });
 function editNum(r, c) { // bewerken: cijfer in een vakje van een codekraker of filippine
   const k = r + ',' + c, fi = isFi(P), old = cdNum(r, c), inBar = fi && P.bar.includes(k);
-  const v = prompt(fi ? 'Cijfer in dit vakje (leeg = geen cijfer). Zet er een * achter als het vakje in de gekleurde balk ligt.' : 'Cijfer in dit vakje', (old || '') + (inBar ? '*' : '')); if (v === null) return;
+  const v = prompt(fi && P.W ? 'Cijfer in dit vakje (leeg = geen cijfer)' : fi ? 'Cijfer in dit vakje (leeg = geen cijfer). Zet er een * achter als het vakje in de gekleurde balk ligt.' : 'Cijfer in dit vakje', (old || '') + (inBar && !P.W ? '*' : '')); if (v === null) return;
   const m = v.trim().match(/^(\d{0,2})\s*(\*?)$/), n = m ? +m[1] : 0; if (!m || (!fi && !n)) return;
-  if (fi) { const w = P.fw[r], i = c - 1 - w.s; w.t[i] = n; w.b = w.b.filter(x => x !== i); if (m[2]) w.b.push(i); fiDerive(P); } else P.num[k] = n;
+  if (fi) { const [t, i, w] = fiAt(r, c); t[i] = n; if (!P.W) { w.b = w.b.filter(x => x !== i); if (m[2]) w.b.push(i); } fiDerive(P); } else P.num[k] = n;
   if (n !== old) { const same = n && Object.keys(P.num).find(q => q !== k && P.num[q] === n && P.fills[q]); if (same) setFill(k, P.fills[same]); else if (n && old && P.fills[k]) setFill(k, ''); }
   slots = buildSlots(P); metaChanged(); renderAll();
 }
-function fiLen(r, d) { // bewerken: vakje erbij of eraf aan het eind van een regel
-  const w = P.fw[r]; if (d > 0) w.t.push(0); else { const i = w.t.length - 1, k = r + ',' + (1 + w.s + i); if (i < 1) return; w.t.pop(); w.b = w.b.filter(x => x !== i); if (P.fills[k]) setFill(k, ''); }
-  fiDerive(P); slots = buildSlots(P); metaChanged(); const y = scrollY; renderAll(); scrollTo(0, y);
+function fiLen(num, d) { // bewerken: vakje erbij of eraf aan het eind van een antwoord; letters schuiven mee als de rest opschuift
+  const w = P.fw.find(x => String(x.n) === num), i = w.t.length - 1; if (d < 0 && i < 1) return;
+  const old = slots.map(s => s.cells.map(([r, c]) => P.fills[r + ',' + c] || '')), was = { ...P.fills };
+  if (d > 0) w.t.push(0); else { w.t.pop(); w.b = w.b.filter(x => x !== i); }
+  fiDerive(P); slots = buildSlots(P); const want = {};
+  slots.forEach((s, a) => s.cells.forEach(([r, c], b) => { if ((old[a] || [])[b]) want[r + ',' + c] = old[a][b]; }));
+  for (const k of new Set([...Object.keys(was), ...Object.keys(want)])) if ((was[k] || '') !== (want[k] || '')) setFill(k, want[k] || '');
+  if (P.grid[cur.r] == null || P.grid[cur.r][cur.c] !== '.') cur = { r: slots[0].r, c: slots[0].c };
+  metaChanged(); const y = scrollY; renderAll(); scrollTo(0, y);
 }
 function selectCell(r, c) {
   lastI = null;
@@ -935,7 +967,7 @@ function sugUnits(text) { // letters per vakje; in Nederlandse puzzels is IJ alt
 function renderSug() {
   if (sugAsking) return;
   const s = curSugSlot(); if (!s) { closeSug(); return; }
-  $('#sugH').textContent = isFi(P) ? 'Suggesties voor nummer ' + s.num : isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
+  $('#sugH').textContent = s.sol ? 'Suggesties voor de oplossing' : isFi(P) ? 'Suggesties voor nummer ' + s.num : isZw(P) ? 'Suggesties voor “' + (clueOf(s) || slotName(s)).slice(0, 60) + '”' : 'Suggesties voor ' + s.num + (s.dir === 'a' ? ' horizontaal' : ' verticaal');
   $('#sugClue').textContent = (clueOf(s) || '(geen omschrijving)') + ' · ' + s.cells.length + ' letters';
   $('#sugIn').maxLength = Math.max(s.cells.length + 6, 12); $('#sugIn').placeholder = s.cells.length + ' letters';
   const ul = $('#sugList'); ul.textContent = '';
@@ -1165,6 +1197,6 @@ else {
 initScan({
   scanUrl: SCAN_URL, auth: () => auth, isAnon, groups: () => groups, addTarget: () => addTarget,
   local: () => local, saveLocal: () => store.set(local), computeSlots, enumLen,
-  addPuzzle, openAdded, go, fiMake: (title, fw, cl, given) => fiDerive({ type: 'fi', title, fw, cl, given: given || {} }),
+  addPuzzle, openAdded, go, fiMake: (title, fw, cl, given, W, so) => fiDerive({ type: 'fi', title, fw, cl, given: given || {}, W: W || 0, so: so || [] }),
   showLogin: () => { go('#menu'); setTimeout(() => { const a = document.querySelector('.acct'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150); },
 });

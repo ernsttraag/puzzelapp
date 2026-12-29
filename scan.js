@@ -1,5 +1,6 @@
 // Puzzels scannen op de website: foto's → scan-server (Cloudflare Worker) → Claude leest rooster en omschrijvingen.
 // De foto's blijven in het geheugen van de browser en worden na het lezen weggegooid; alleen de uitkomst wordt bewaard.
+import { findGrid, strip, blacks } from './ribbon.js';
 const $ = s => document.querySelector(s);
 let A = null; // koppeling met app.js
 
@@ -485,31 +486,37 @@ async function readCd(img, box, opt, say, st) {
 }
 
 /* ---------- filippine lezen ---------- */
-const FI_CLUES = `These images show the clues of a Dutch "filippine" (a word puzzle in which every numbered clue has its answer on its own row). The clues form ONE numbered list, possibly spread over several images or columns. There is no across/down.
+const FI_CLUES = `These images show the clues of a Dutch "filippine" (a word puzzle with numbered clues; the answers go into a diagram of numbered cells). The clues form ONE numbered list, possibly spread over several images or columns. There is no across/down.
 Transcribe EVERY clue, verbatim, in the original language, including the enumeration in parentheses like (4,11,6). A clue often wraps over several printed lines: join them into one line. If the clues are marked with letters, use A = 1, B = 2, and so on.
 Output format, one clue per line, nothing else:
 TITLE|<puzzle title if printed, else empty>
 H|<number>|<clue text>
 Do not solve, translate or comment.`;
 function fiPrompt(cl) {
-  return `These images show the grid of a Dutch "filippine": every numbered answer has its own horizontal row of cells. Rows start at different positions, so the grid has a ragged left and right edge. Many cells hold a small printed number: cells with the same number get the same letter. Usually some cells are coloured or outlined and form a bar, often one vertical column: there the solution appears.
+  return `These images show the grid of a Dutch "filippine": each clue has an answer written horizontally in cells. There are two layouts. ROWS: every numbered answer has its own row, rows start at different positions, so the grid has a ragged edge. RIBBON: the answers run on one after another in a rectangular diagram, continuing on the next line, and a black cell with the clue number comes before each answer; the solution diagram is a separate small grid with numbered cells and black cells. Many cells hold a small printed number: cells with the same number get the same letter. In ROWS, usually some cells are coloured or outlined and form a bar, often one vertical column: there the solution appears.
 Image 1 is the whole grid. Images 2 to 5 are enlarged, overlapping quarters of it (top-left, top-right, bottom-left, bottom-right): use them to read the small numbers. The answers may be printed in two blocks next to each other.
 
-The clue numbers with their answer lengths (= number of cells in the row): ${Object.entries(cl).map(([n, t]) => { const L = A.enumLen(t); return n + (L ? '(' + L + ')' : ''); }).join(', ')}
+The clue numbers with their answer lengths (= number of cells of the answer): ${Object.entries(cl).map(([n, t]) => { const L = A.enumLen(t); return n + (L ? '(' + L + ')' : ''); }).join(', ')}
 
 Output this, and nothing else:
+COLS|<number of columns of the diagram> only for RIBBON (omit for ROWS).
 BAR|V if the coloured cells form one straight vertical column in each block, BAR|X if they lie in another pattern, BAR|0 if there are no coloured cells.
-then one line per answer row, in order of clue number:
+then one line per answer, in order of clue number:
 W|<clue number>|<start>|<cells>
-  <start> = the column of the first cell of the row, counting columns from 1 at the leftmost cell of that block.
-  <cells> = one token per cell from left to right, separated by single spaces: the number printed in the cell, or . if it holds no number. Add * to the token if the cell is part of the coloured bar (12* or .*). If a letter is already given in the cell, write it after the number (12E).
+  <start> = the column of the first cell of the row, counting columns from 1 at the leftmost cell of that block. For RIBBON always 1.
+  <cells> = one token per cell from left to right, separated by single spaces: the number printed in the cell, or . if it holds no number. Add * to the token if the cell is part of the coloured bar (12* or .*). If a letter is already given in the cell, write it after the number (12E). For RIBBON, list all cells of the answer, also those on the next line.
+then, only for RIBBON, one line per row of the separate solution diagram:
+S|<one token per cell, separated by spaces: the number, . for an empty cell, # for a black cell>
 The clue number printed in front of a row is not a cell. Count the cells of every row carefully and compare with the answer length above. Do not solve the puzzle and do not add comments.`;
 }
+const soToks = x => x.trim().split(/\s+/).map(k => k[0] === '#' ? -1 : /^\d{1,2}$/.test(k) ? +k : 0);
 export function parseFi(t) {
-  const words = [], given = {}; let bar = '0';
+  const words = [], given = {}, so = []; let bar = '0', W = 0;
   for (const raw of String(t).split('\n')) {
     const l = raw.trim(); let m;
-    if ((m = l.match(/^BAR\s*\|\s*([VX0])/i))) bar = m[1].toUpperCase();
+    if ((m = l.match(/^COLS\s*\|\s*(\d+)/i))) W = +m[1];
+    else if ((m = l.match(/^S\s*\|\s*(.+)$/i))) so.push({ t: soToks(m[1]) });
+    else if ((m = l.match(/^BAR\s*\|\s*([VX0])/i))) bar = m[1].toUpperCase();
     else if ((m = l.match(/^W\s*\|\s*(\d+)\s*\|\s*(-?\d+)\s*\|\s*(.+)$/i))) {
       const w = { n: +m[1], s: +m[2] - 1, t: [], b: [] };
       for (const tok of m[3].trim().split(/\s+/)) {
@@ -520,7 +527,8 @@ export function parseFi(t) {
     }
   }
   if (!words.length) throw new Error('filippine niet herkend');
-  return { bar, words, given };
+  if (W < 3 || W > 60) W = 0;
+  return { bar, words, given, W, so: W ? so : [] };
 }
 export function checkFi(Z, cl, enumLen) {
   const probs = []; const max = Math.max(...Z.words.map(w => w.b.length));
@@ -531,6 +539,7 @@ export function checkFi(Z, cl, enumLen) {
     if (Z.bar === 'V' && !w.b.length) probs.push('Row ' + n + ': no cell is marked with * although the bar is a vertical column.');
   }
   for (const w of Z.words) if (!cl[w.n]) probs.push('Row ' + w.n + ' has no clue with that number.');
+  if (Z.W) probs.push(...soProblems(Z));
   if (Z.bar !== '0' && !max) probs.push('You reported a bar, but no cell is marked with *.');
   return { score: probs.length, problems: probs };
 }
@@ -551,12 +560,86 @@ export function layoutFi(Z, cl, enumLen) {
     }
     for (const w of words) { w.s = w.x; delete w.x; }
   } else for (const w of words) if (w.s == null) w.s = 0;
+  if (Z.W) for (const w of words) { const L = enumLen(cl[w.n]); if (L) w.t = Array.from({ length: L }, (_, i) => w.t[i] || 0); w.s = 0; w.b = []; }
   const min = Math.min(...words.map(w => w.s)); for (const w of words) w.s -= min;
   return words;
 }
-function fiText(Z) { return ['BAR|' + Z.bar, ...Z.words.map(w => 'W|' + w.n + '|' + (w.s + 1) + '|' + w.t.map((n, i) => (n || '.') + (n && Z.given[n] ? Z.given[n] : '') + (w.b.includes(i) ? '*' : '')).join(' '))].join('\n'); }
+function fiText(Z) { return [...(Z.W ? ['COLS|' + Z.W] : []), 'BAR|' + Z.bar, ...Z.words.map(w => 'W|' + w.n + '|' + (w.s + 1) + '|' + w.t.map((n, i) => (n || '.') + (n && Z.given[n] ? Z.given[n] : '') + (w.b.includes(i) ? '*' : '')).join(' ')), ...(Z.so || []).map(o => 'S|' + o.t.map(n => n < 0 ? '#' : n || '.').join(' '))].join('\n'); }
+// het oplossingsdiagram telt gewoon door (1, 2, 3 …) en elk cijfer daaruit moet ook in de puzzel staan
+function soProblems(Z) {
+  const p = [], s = (Z.so || []).flatMap(o => o.t).filter(n => n > 0); if (!s.length) return p;
+  const K = Math.max(...s), S = new Set(s), M = new Set(Z.words.flatMap(w => w.t).filter(Boolean));
+  for (let n = 1; n <= K; n++) { if (!S.has(n)) p.push('Number ' + n + ' is missing in the solution diagram.'); if (!M.has(n)) p.push('Number ' + n + ' is in the solution diagram, but in no cell of the main diagram. Probably a number there was misread or missed.'); }
+  if (s.length !== S.size) p.push('A number occurs twice in the solution diagram.');
+  for (const w of Z.words) w.t.forEach((n, i) => { if (n > K) p.push('Answer ' + w.n + ', cell ' + (i + 1) + ': number ' + n + ' is higher than the highest number in the solution diagram (' + K + ').'); });
+  return p;
+}
+/* Doorlopende filippine: het diagram wordt op de foto opgezocht en in rechte stroken met kolomnummers aangeboden. */
+async function findRibbon(img, box, cl) {
+  const ns = Object.keys(cl).map(Number).sort((a, b) => a - b), lens = ns.map(n => A.enumLen(cl[n]));
+  if (ns.length < 6 || lens.some(l => !l) || ns.some((n, i) => n !== i + 1)) return null;
+  const iw = img.naturalWidth, ih = img.naturalHeight, tries = [{ x: 0, y: 0, w: iw, h: ih }];
+  if (box) { const x = Math.max(0, box.x - box.w * .03), y = Math.max(0, box.y - box.h * .03); tries.unshift({ x, y, w: Math.min(iw - x, box.w * 1.06), h: Math.min(ih - y, box.h * 1.3) }); }
+  for (const b of tries) {
+    const f = Math.min(1, 3200 / Math.max(b.w, b.h)), src = document.createElement('canvas'); src.width = Math.round(b.w * f); src.height = Math.round(b.h * f);
+    const sx = src.getContext('2d'); sx.fillStyle = '#fff'; sx.fillRect(0, 0, src.width, src.height); sx.drawImage(img, b.x, b.y, b.w, b.h, 0, 0, src.width, src.height);
+    const k = Math.max(1, Math.max(src.width, src.height) / 1100), sm = document.createElement('canvas'), w = sm.width = Math.round(src.width / k), h = sm.height = Math.round(src.height / k);
+    const mx = sm.getContext('2d'); mx.imageSmoothingQuality = 'high'; mx.drawImage(src, 0, 0, w, h); const D = mx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+    for (let i = 0; i < g.length; i++) g[i] = D[i * 4] * .3 + D[i * 4 + 1] * .59 + D[i * 4 + 2] * .11;
+    await new Promise(r => setTimeout(r, 30)); const F = findGrid(g, w, h, lens); if (F && F.ok) return { F, src, k, ns, lens };
+  }
+  return null;
+}
+async function readRibbon(X, opt, say) {
+  const { F, src, k, ns, lens } = X, { W, H } = F, S = Math.max(34, Math.min(80, Math.floor(1500 / W))), per = Math.max(5, Math.ceil(H / 4)), imgs = [];
+  const blob = cv => new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('Afbeelding kon niet worden verwerkt')), 'image/jpeg', .92));
+  for (let r = 0; r < H; r += per) imgs.push(await blob(strip(src, k, F, r, Math.min(H, r + per), S, true)));
+  imgs.push(await blob(strip(src, k, F, H, H + 7, S, false)));
+  const { set } = blacks(lens, W), nMain = imgs.length - 1;
+  const pr = `These images show a Dutch "filippine" that was cut into rows. Images 1 to ${nMain} show the main diagram: ${H} rows, each with ${W} cells. In red, "R1", "R2"… is the row number and the red numbers directly above each row are the column numbers. Red text is not part of the puzzle. Many white cells contain a small printed number in the top left corner; other white cells are empty. Black cells contain a large white number.
+Image ${nMain + 1} shows the area below the main diagram, also with red column numbers. It normally holds the solution diagram: a few rows of numbered white cells and black cells.
+
+Output this, and nothing else:
+${H} lines, one per row of the main diagram, with all ${W} columns:
+R<row>|1=<v> 2=<v> … ${W}=<v>
+  <v> = the small printed number in that cell, . for an empty white cell, # for a black cell.
+then one line per row of the solution diagram, from left to right (omit if there is none):
+S|<one token per cell for all ${W} columns, separated by spaces: the small number, . for an empty white cell, # for a black cell>
+Read every number carefully; do not guess and do not solve the puzzle.`;
+  const count = ({ text }) => { const n = (text.match(/^R\d+\|/gm) || []).length; say('Cijfers lezen', n ? n + ' van ' + H + ' rijen' : 'nadenken…'); };
+  const parse = t => {
+    const v = Array(W * H).fill(null), so = [];
+    for (const raw of String(t).split('\n')) {
+      const l = raw.trim(); let m;
+      if ((m = l.match(/^R(\d+)\s*[|:]\s*(.+)$/)) && +m[1] >= 1 && +m[1] <= H) { for (const q of m[2].matchAll(/(\d+)\s*=\s*(\d{1,2}|[.#])/g)) if (+q[1] >= 1 && +q[1] <= W) v[(+m[1] - 1) * W + +q[1] - 1] = q[2] === '#' ? -1 : q[2] === '.' ? 0 : +q[2]; }
+      else if ((m = l.match(/^S\s*\|\s*(.+)$/))) { const o = soToks(m[1]); if (o.some(n => n > 0)) so.push({ t: o.slice(0, W) }); }
+    }
+    const probs = []; let p = 0, seen = 0;
+    const words = lens.map((L, j) => { p++; const w = { n: ns[j], s: 0, t: [], b: [] }; for (let i = 0; i < L; i++, p++) { w.t.push(v[p] > 0 ? v[p] : 0); if (v[p] > 0) seen++; } return w; });
+    for (let r = 0; r < H; r++) {
+      const row = v.slice(r * W, r * W + W), miss = row.filter(x => x === null).length, bl = []; row.forEach((x, c) => { if (x !== null && (x === -1) !== set.has(r * W + c)) bl.push(c + 1); });
+      if (miss) probs.push('Row ' + (r + 1) + ': ' + miss + ' columns are missing in your output.');
+      if (bl.length) probs.push('Row ' + (r + 1) + ': the black cells are not at the right columns (check column ' + bl.join(', ') + '); you probably shifted some cells.');
+    }
+    const Z = { words, given: {}, bar: '0', W, so }; probs.push(...soProblems(Z)); return { Z, probs, seen };
+  };
+  say('Cijfers lezen', 'nadenken…');
+  const r = await sample(pr, opt(imgs, count)); let text = r.text, best = parse(text); if (!best.seen) throw new Error('geen cijfers gevonden in het diagram');
+  for (let i = 0; i < 2 && best.probs.length; i++) {
+    say('Cijfers controleren (' + (i + 1) + ')', best.probs.length + ' punten kloppen niet');
+    try {
+      const r2 = await sample(pr + '\n\nYou already transcribed this once:\n' + text + '\n\nChecking it gives these problems:\n' + best.probs.slice(0, 60).map(x => '- ' + x).join('\n') + '\n\nLook at the images again and output the complete corrected transcription in the same format.', opt(imgs, count));
+      const b2 = parse(r2.text); if (b2.seen && b2.probs.length < best.probs.length) { best = b2; text = r2.text; } else break;
+    } catch (e) { if (ctl.signal.aborted || e.code === 'quota') throw e; break; }
+  }
+  return best.Z;
+}
 async function readFi(img, box, C, opt, say, st) {
   const cl = { ...C.cl.a }, title = (st.name || C.title || ('Filippine ' + new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }))).slice(0, 100);
+  if (!st.fi) {
+    say('Diagram zoeken', ''); let X = null; try { X = await findRibbon(img, box, cl); } catch (e) { console.warn(e); }
+    if (X) st.fi = await readRibbon(X, opt, say);
+  }
   if (!st.fi) {
     const imgs = await zwImages(img, box), pr = fiPrompt(cl); say('Regels lezen', 'nadenken…');
     const count = ({ text }) => { const n = (text.match(/^W\|/gm) || []).length; say('Regels lezen', n ? n + ' van ' + Object.keys(cl).length : 'nadenken…'); };
@@ -571,7 +654,7 @@ async function readFi(img, box, C, opt, say, st) {
     }
     st.fi = Z;
   }
-  return A.fiMake(title, layoutFi(st.fi, cl, A.enumLen), { a: cl, d: {} }, st.fi.given);
+  return A.fiMake(title, layoutFi(st.fi, cl, A.enumLen), { a: cl, d: {} }, st.fi.given, st.fi.W, st.fi.so);
 }
 
 /* ---------- stap 3: lezen ---------- */
