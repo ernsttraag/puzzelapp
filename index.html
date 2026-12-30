@@ -111,10 +111,12 @@ main{order:1;padding:14px 16px 24px}
 .zoomvp.zoomed{cursor:grab}.zoomvp.dragging{cursor:grabbing;user-select:none}.zoomvp.dragging .cell{cursor:grabbing}
 .zoombar{display:flex;justify-content:flex-end;align-items:center;gap:6px;max-width:min(100%,calc(80 * var(--vh)));margin:0 auto 8px;font-size:14px;color:var(--mute)}
 .zoombar span{min-width:3.4em;text-align:center}
-.zoombar .prog{min-width:0;text-align:start;margin-inline-end:auto;font-size:13px}
+.zoombar .prog{min-width:0;text-align:start;font-size:13px}
+.zoombar #bLog{margin-inline-end:auto;display:inline-grid;place-items:center;padding:0 8px;flex:none}
 @media(max-width:859px){ /* telefoon: teller en Woord wissen bovenaan op één regel, zoomknoppen eronder */
 .zoombar{flex-wrap:wrap;justify-content:flex-start;row-gap:6px}
-.zoombar .prog{order:0;flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoombar .prog{order:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoombar #bLog{order:0}
 .zoombar #bClear{order:1;white-space:nowrap}
 .zoombar::after{content:'';order:2;flex-basis:100%;height:0}
 .zoombar #bZoomFit,.zoombar #bZoomOut,.zoombar #zLbl,.zoombar #bZoomIn{order:3}
@@ -188,6 +190,14 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
 .solbar .abc{display:flex;flex-wrap:wrap;gap:2px 8px;margin-top:8px;font:700 16px/1.4 Archivo,sans-serif;color:var(--ink);width:100%}
 .solbar .abc span{width:auto;height:auto;border:0;background:none;color:inherit;display:inline;cursor:default}
 .solbar .abc span.x{color:var(--mute);text-decoration:line-through;opacity:.55}
+.sheet.logs{display:flex;flex-direction:column}
+#logList{list-style:none;margin:0;padding:0;overflow:auto;min-height:0;border-top:1px solid var(--line)}
+#logList li{border-bottom:1px solid var(--line)}
+#logList li>*{display:block;width:100%;padding:10px 2px;font:inherit;font-size:16px;line-height:1.35;text-align:start;color:inherit;background:none;border:0;border-radius:0;overflow-wrap:anywhere}
+#logList button{cursor:pointer}
+@media(hover:hover){#logList button:hover{background:var(--soft)}}
+#logList .lw{display:block;font-weight:700;letter-spacing:.06em}
+#logList .empty{padding:12px 2px;color:var(--mute)}
 .suse{min-height:40px;padding:0 12px;font-size:15px;white-space:nowrap;flex:none}
 .ink{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));gap:1px;border:3px solid transparent;pointer-events:none;z-index:2}
 .ink input{pointer-events:auto;width:100%;height:100%;min-width:0;aspect-ratio:1;margin:0;padding:0;border:0;border-radius:0;outline:0;background:transparent;color:transparent;caret-color:transparent;font-size:max(16px,calc(50cqw / var(--c)));text-align:center;-webkit-appearance:none;appearance:none;cursor:pointer}
@@ -282,7 +292,7 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
     <div class="ro" id="ro" hidden></div>
     <div class="bar" id="bar"><div id="barTxt"></div><div class="barbtns"><button class="btn pri" id="bType" type="button">Invullen</button><button class="btn" id="bInk" type="button" hidden>Schrijven</button><button class="btn" id="bSug" type="button" hidden>Suggestie</button></div></div>
     <div class="inkbar" id="inkbar" hidden><span>Schrijf met je pen een hoofdletter in een vakje. Met je vinger kies je een ander vakje.</span><button class="btn" id="bInkDel" type="button">Letter wissen</button></div>
-    <div class="zoombar" id="zbar"><span class="prog" id="prog"></span><button class="btn zb fit" id="bZoomFit" type="button" hidden>Passend</button><button class="btn zb" id="bZoomOut" type="button" aria-label="Uitzoomen">−</button><span id="zLbl">100%</span><button class="btn zb" id="bZoomIn" type="button" aria-label="Inzoomen">+</button><button class="btn zb" id="bClear" type="button">Woord wissen</button></div>
+    <div class="zoombar" id="zbar"><span class="prog" id="prog"></span><button class="btn zb" id="bLog" type="button" aria-label="Logboek" title="Logboek: wie heeft wat gedaan"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4"/><path d="M3.5 3.8v4.6h4.6"/><path d="M12 7.5V12l3 2"/></svg></button><button class="btn zb fit" id="bZoomFit" type="button" hidden>Passend</button><button class="btn zb" id="bZoomOut" type="button" aria-label="Uitzoomen">−</button><span id="zLbl">100%</span><button class="btn zb" id="bZoomIn" type="button" aria-label="Inzoomen">+</button><button class="btn zb" id="bClear" type="button">Woord wissen</button></div>
     <div class="zoomvp" id="zvp">
     <div class="wrap" id="wrap">
       <div class="grid" id="grid" role="grid" aria-label="Puzzelrooster"></div>
@@ -342,6 +352,13 @@ body.kbo{padding-bottom:var(--kbh)}@media(min-width:860px){body.kbo .app{height:
     <ul class="lst sugl" id="sugList"></ul>
     <div class="form"><label>Jouw suggestie <input class="txt" id="sugIn" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></label><button class="btn pri" id="bSugAdd" type="button">Toevoegen</button></div>
     <div class="row"><button class="btn" id="bSugClose" type="button">Sluiten</button></div>
+  </div>
+</div>
+<div class="modal" id="mLog" hidden>
+  <div class="sheet logs">
+    <h2>Logboek</h2>
+    <ul id="logList"></ul>
+    <div class="row"><button class="btn" id="bLogClose" type="button">Sluiten</button></div>
   </div>
 </div>
 <div class="modal" id="mAdd" hidden>

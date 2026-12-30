@@ -147,6 +147,7 @@ function metaChanged() {
 }
 function setCell(r, c, v) { // codekraker: zet de letter in alle vakjes met hetzelfde cijfer
   const n = isNum(P) ? cdNum(r, c) : 0;
+  if (!(n && (P.given || {})[n])) logCell(r, c);
   if (!n) { if (!isCd(P)) setFill(r + ',' + c, v); return; }
   if ( (P.given || {})[n]) return;
   const upd = {};
@@ -170,7 +171,8 @@ function watchFills() {
     if (!P || P.id !== id) return;
     const data = snap.exists() ? snap.data() : {}, remote = data.cells || {};
     const f = {}; for (const k in remote) if (remote[k]) f[k.replace('_', ',')] = String(remote[k]).slice(0, 2);
-    P.fills = f; P.sug = cleanSug(data.sug);
+    P.fills = f; P.sug = cleanSug(data.sug); P.log = cleanLog(data.log);
+    if (!$('#mLog').hidden) renderLog();
     if (VIEW === 'puzzle') { renderGrid(); renderClues(); renderBar(); renderProg(); }
     if (!$('#mSug').hidden) renderSug();
   }, e => { console.warn(e); note('De invulling kon niet geladen worden.'); });
@@ -228,7 +230,7 @@ function show(v, arg) {
   if (v === 'group') { setHead(groupName(arg), 'Groep'); back.dataset.to = '#groepen'; $('#backTxt').textContent = 'Groepen'; renderGroup(); backTo = '#g-' + arg; }
   if (v === 'puzzle') { if (!wide()) zoom = isFi(P) ? Math.min(3, Math.max(1, Math.round(cols(P.grid) / 6.5) / 2)) : 1; requestAnimationFrame(() => { applyZoom(zoom); barHeight(); centerCell(); }); back.dataset.to = backTo; $('#backTxt').textContent = backTo === '#menu' ? 'Menu' : backTo === '#puzzels' ? 'Puzzels' : 'Groep'; $('#title').textContent = P.title || 'Puzzel'; renderAll(); }
   $('#mInv').hidden = true;
-  if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; }
+  if (v !== 'puzzle') { setKbd(false); inkOn = false; sugKbd = false; $('#mSug').hidden = true; $('#mLog').hidden = true; flushLog(); }
   if (prev === 'puzzle' || v === 'puzzle') sendPresence();
   scrollTo(0, 0);
 }
@@ -520,9 +522,9 @@ async function addPuzzle(p, code, stay) {
 function openAdded(full) { backTo = '#g-' + full.group; load(full); go(puzzleHash(full)); }
 async function movePuzzle(p, code) {
   try {
-    const fs = await getDoc(fref(p.group, p.id)); const cells = fs.exists() ? { ...(fs.data().cells || {}) } : {};
+    const fs = await getDoc(fref(p.group, p.id)); const old = fs.exists() ? fs.data() : {};
     await setDoc(pref(code, p.id), { ...pdoc(p), created: p.created || Date.now(), by: uid });
-    await setDoc(fref(code, p.id), { cells });
+    await setDoc(fref(code, p.id), { ...old, cells: old.cells || {} }); // ook suggesties en logboek gaan mee
     const from = p.group;
     if (P && P.id === p.id && P.group === from) { P.group = code; watchFills(); watchPresence(); if (VIEW === 'puzzle') history.replaceState(null, '', puzzleHash(P)); }
     await deleteDoc(pref(from, p.id)); await deleteDoc(fref(from, p.id));
@@ -533,7 +535,7 @@ function alert2(t) { const m = $('#homeMsg'); m.textContent = t; m.hidden = fals
 
 /* ---------- puzzel tonen ---------- */
 function load(p, keepCursor) {
-  const same = P && P.id === p.id && P.group === p.group; P = p; if (!P.fills) P.fills = {}; slots = buildSlots(P);
+  const same = P && P.id === p.id && P.group === p.group; if (!same) flushLog(); else if (P !== p) { p.log = p.log || P.log; if (lgWord && lgWord.p === P) lgWord.p = p; if (lgEdit && lgEdit.p === P) lgEdit.p = p; } P = p; if (!P.fills) P.fills = {}; slots = buildSlots(P);
   if (!(same && keepCursor && !blk(P.grid, cur.r, cur.c))) { const f = slots[0]; cur = f ? { r: f.r, c: f.c } : { r: 0, c: 0 }; dir = f ? f.dir : 'a'; popFor = null; }
   if (!same) { edit = false; ro = false; watchFills(); watchPresence(); if (!P.demo) { local.cur = P.group + '/' + P.id; store.set(local); } }
   if (VIEW === 'puzzle') { $('#title').textContent = P.title; renderAll(); }
@@ -604,7 +606,7 @@ function renderClues() {
   if (edit && !P.demo) {
     const h = document.createElement('h2'); h.textContent = 'Naam van de puzzel'; box.appendChild(h);
     const i = document.createElement('input'); i.className = 'txt'; i.maxLength = 100; i.value = P.title;
-    i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Puzzel'; $('#title').textContent = P.title; metaChanged(); };
+    i.oninput = () => { P.title = i.value.trim().slice(0, 100) || 'Puzzel'; $('#title').textContent = P.title; logEdit('t'); metaChanged(); };
     box.appendChild(i);
   }
   if (isCd(P)) return; // codekraker heeft geen omschrijvingen
@@ -616,7 +618,7 @@ function renderClues() {
       const b = document.createElement('b'); b.textContent = isZw(P) ? zwArrow(s) : s.num; li.appendChild(b);
       if (edit) {
         const ta = document.createElement('textarea'); ta.value = clueOf(s); ta.placeholder = 'Omschrijving';
-        ta.oninput = () => { P.cl[d][s.num] = ta.value; if (isZw(P)) P.zw[+s.num - 1].t = ta.value; metaChanged(); }; li.appendChild(ta);
+        ta.oninput = () => { P.cl[d][s.num] = ta.value; if (isZw(P)) P.zw[+s.num - 1].t = ta.value; logEdit('c', s); metaChanged(); }; li.appendChild(ta);
         if (isFi(P)) { const rw = document.createElement('div'); rw.className = 'fied'; rw.append(s.cells.length + ' vakjes'); for (const [tx, d2] of [['− vakje', -1], ['+ vakje', 1]]) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn'; bt.textContent = tx; bt.disabled = d2 < 0 && s.cells.length < 2; bt.onclick = () => fiLen(s.num, d2); rw.appendChild(bt); } li.appendChild(rw); }
       } else {
         const sp = document.createElement('span'), t = clueOf(s);
@@ -779,7 +781,7 @@ $('#grid').addEventListener('click', e => {
   }
   if (edit) {
     const row = P.grid[r].split(''); row[c] = row[c] === '#' ? '.' : '#'; P.grid[r] = row.join('');
-    if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = buildSlots(P); metaChanged(); renderAll(); return;
+    if (row[c] === '#' && fill(r, c)) setFill(r + ',' + c, ''); slots = buildSlots(P); logEdit('g'); metaChanged(); renderAll(); return;
   }
   if (P.grid[r][c] === '#') { popFor = null; renderPop(); return; }
   selectCell(r, c);
@@ -790,7 +792,7 @@ function editNum(r, c) { // bewerken: cijfer in een vakje van een codekraker of 
   const m = v.trim().match(/^(\d{0,2})\s*(\*?)$/), n = m ? +m[1] : 0; if (!m || (!fi && !n)) return;
   if (fi) { const [t, i, w] = fiAt(r, c); t[i] = n; if (!P.W) { w.b = w.b.filter(x => x !== i); if (m[2]) w.b.push(i); } fiDerive(P); } else P.num[k] = n;
   if (n !== old) { const same = n && Object.keys(P.num).find(q => q !== k && P.num[q] === n && P.fills[q]); if (same) setFill(k, P.fills[same]); else if (n && old && P.fills[k]) setFill(k, ''); }
-  slots = buildSlots(P); metaChanged(); renderAll();
+  slots = buildSlots(P); logEdit('g'); metaChanged(); renderAll();
 }
 function fiLen(num, d) { // bewerken: vakje erbij of eraf aan het eind van een antwoord; letters schuiven mee als de rest opschuift
   const w = P.fw.find(x => String(x.n) === num), i = w.t.length - 1; if (d < 0 && i < 1) return;
@@ -800,7 +802,7 @@ function fiLen(num, d) { // bewerken: vakje erbij of eraf aan het eind van een a
   slots.forEach((s, a) => s.cells.forEach(([r, c], b) => { if ((old[a] || [])[b]) want[r + ',' + c] = old[a][b]; }));
   for (const k of new Set([...Object.keys(was), ...Object.keys(want)])) if ((was[k] || '') !== (want[k] || '')) setFill(k, want[k] || '');
   if (P.grid[cur.r] == null || P.grid[cur.r][cur.c] !== '.') cur = { r: slots[0].r, c: slots[0].c };
-  metaChanged(); const y = scrollY; renderAll(); scrollTo(0, y);
+  logEdit('g'); metaChanged(); const y = scrollY; renderAll(); scrollTo(0, y);
 }
 function selectCell(r, c) {
   lastI = null;
@@ -936,6 +938,7 @@ $('#bClear').onclick = async function () {
   }
   if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = 'Zeker? Alles wordt gewist'; setTimeout(() => { delete this.dataset.sure; renderProg(); }, 3000); return; }
   delete this.dataset.sure;
+  lgWord = null; addLog(P, { k: 'x' });
   const keep = isNum(P) ? cdGivenCells(P) : {};
   P.fills = Object.fromEntries(Object.entries(keep).map(([k, v]) => [k.replace('_', ','), v])); if (!P.demo) { try { await updateDoc(fref(P.group, P.id), { cells: keep }); } catch (e) { try { await setDoc(fref(P.group, P.id), { cells: keep }, { merge: true }); } catch (e2) { writeFailed(e2); } } }
   renderAll();
@@ -1000,7 +1003,7 @@ function askClearSug(s, word) { // na invullen: alle suggesties van dit woord op
   li.append(t, row); ul.appendChild(li);
 }
 function clearSug(s) {
-  const k = slotKey(s); if (P.sug) delete P.sug[k];
+  const k = slotKey(s); if (P.sug && P.sug[k]) addLog(P, { k: 'sd', ...slotRef(s) }); if (P.sug) delete P.sug[k];
   renderGrid(); renderClues(); renderBar();
   if (P.demo) return;
   setDoc(fref(P.group, P.id), { sug: { [k]: deleteField() } }, { merge: true }).catch(writeFailed);
@@ -1008,6 +1011,7 @@ function clearSug(s) {
 function saveSug(s, id, val) {
   const k = slotKey(s);
   P.sug = P.sug || {}; P.sug[k] = { ...(P.sug[k] || {}) };
+  flushLog(); { const t = val || P.sug[k][id]; if (t) addLog(P, { k: val ? 's' : 'sd', ...slotRef(s), b: String(t.text).toUpperCase() }); }
   if (val) P.sug[k][id] = val; else delete P.sug[k][id];
   renderSug(); renderGrid(); renderClues(); renderBar();
   if (P.demo) return;
@@ -1022,6 +1026,77 @@ $('#bSugAdd').onclick = addSug;
 $('#sugIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addSug(); } };
 $('#bSugClose').onclick = () => { sugAsking = false; closeSug(); };
 $('#bSug').onclick = () => { const s = slotAt(cur.r, cur.c, dir); if (s) openSug(s); };
+
+/* ---------- logboek: wie heeft wat gedaan ---------- */
+/* Staat bij de invulling (fills-document) als log: { id: { u: speler, n: naam, k: soort, d+w+r+c: het woord, l: naam van het woord, a/b: letters vóór en na } }.
+   Letters worden per woord verzameld: pas als je het woord verlaat of even stopt, komt er één regel bij. */
+const LOG_MAX = 100, LOG_JOIN = 10 * 60000;
+const logTime = id => parseInt(id.split('_')[0], 36) || 0;
+function cleanLog(raw) {
+  const s = (x, n) => String(x == null ? '' : x).slice(0, n), out = {};
+  for (const [id, x] of Object.entries(raw || {})) if (x && typeof x === 'object' && typeof x.k === 'string') out[id] = { u: s(x.u, 60), n: s(x.n || 'Iemand', 30), k: s(x.k, 3), w: s(x.w, 12), l: s(x.l, 70), r: +x.r | 0, c: +x.c | 0, d: x.d === 'd' ? 'd' : 'a', a: s(x.a, 80), b: s(x.b, 80) };
+  return out;
+}
+const logLabel = s => s.sol ? 'de oplossing' : isZw(P) && clueOf(s) ? '“' + clueOf(s).slice(0, 60) + '”' : isCd(P) ? 'rij ' + (s.r + 1) + ', kolom ' + (s.c + 1) + (s.dir === 'a' ? ' horizontaal' : ' verticaal') : isFi(P) ? 'nummer ' + s.num : slotName(s);
+const wordNow = (p, s) => s.cells.map(([r, c]) => { const v = p.fills[r + ',' + c]; return !v ? '.' : v === 'IJ' ? 'Ĳ' : v[0]; }).join('');
+const slotRef = s => s ? { w: slotKey(s), l: logLabel(s), r: s.r, c: s.c, d: s.dir } : {};
+function addLog(p, x) {
+  const ids = Object.keys(p.log || {}).sort(), last = ids[ids.length - 1], prev = last && p.log[last], u = uid || 'demo';
+  let id = Date.now().toString(36) + '_' + u.slice(0, 8), e = { u, n: local.name || 'Iemand', w: '', l: '', r: 0, c: 0, d: 'a', a: '', b: '', ...x };
+  const upd = {}; p.log = p.log || {};
+  // meteen verder met hetzelfde woord: de vorige regel bijwerken in plaats van een nieuwe maken
+  if (prev && prev.u === u && prev.k === e.k && prev.w === e.w && !/^s/.test(e.k) && Date.now() - logTime(last) < LOG_JOIN) { id = last; if (e.k === 'w') e.a = prev.a; }
+  if (e.k === 'w' && e.a === e.b) { if (id !== last) return; delete p.log[id]; upd[id] = deleteField(); }
+  else { p.log[id] = e; upd[id] = e; }
+  for (const old of Object.keys(p.log).sort().slice(0, -LOG_MAX)) { delete p.log[old]; upd[old] = deleteField(); }
+  if (!$('#mLog').hidden) renderLog();
+  if (!p.demo) setDoc(fref(p.group, p.id), { log: upd }, { merge: true }).catch(e => console.warn('logboek', e));
+}
+let lgWord = null, lgEdit = null, lgT = null;
+function logSoon() { clearTimeout(lgT); lgT = setTimeout(flushLog, 6000); }
+function flushLog() {
+  clearTimeout(lgT); const w = lgWord, x = lgEdit; lgWord = lgEdit = null;
+  if (w) { const b = wordNow(w.p, w.s); if (b !== w.a) addLog(w.p, { k: 'w', ...w.ref, a: w.a, b }); }
+  if (x) addLog(x.p, { k: x.k, ...x.ref });
+}
+function logCell(r, c) { // aanroepen vlak vóór een letter verandert
+  const own = slotAt(cur.r, cur.c, dir), s = own && own.cells.some(([a, b]) => a === r && b === c) ? own : slotAt(r, c, dir) || slotAt(r, c, dir === 'a' ? 'd' : 'a'); if (!s) return;
+  if (!lgWord || lgWord.p !== P || lgWord.ref.w !== slotKey(s)) { flushLog(); lgWord = { p: P, s, ref: slotRef(s), a: wordNow(P, s) }; }
+  logSoon();
+}
+function logEdit(k, s) { const ref = slotRef(s); if (!lgEdit || lgEdit.p !== P || lgEdit.k !== k || lgEdit.ref.w !== ref.w) { flushLog(); lgEdit = { p: P, k, ref }; } logSoon(); }
+function logText(e) { // [tekst, letters]
+  const show = t => t.replace(/Ĳ/g, 'IJ'), empty = t => /^\.*$/.test(t);
+  switch (e.k) {
+    case 'w': return empty(e.b) ? ['wiste ' + e.l, show(e.a)] : e.a.length !== e.b.length || [...e.a].every((x, i) => x === '.' || x === e.b[i]) ? ['vulde ' + e.l + ' in', show(e.b)] : ['veranderde ' + e.l, show(e.a) + ' → ' + show(e.b)];
+    case 's': return ['gaf een suggestie bij ' + e.l, e.b];
+    case 'sd': return ['verwijderde ' + (e.b ? 'een suggestie' : 'de suggesties') + ' bij ' + e.l, e.b];
+    case 'c': return ['paste de omschrijving van ' + e.l + ' aan', ''];
+    case 't': return ['veranderde de naam van de puzzel', ''];
+    case 'g': return ['paste het rooster aan', ''];
+    case 'x': return ['wiste de hele puzzel', ''];
+  }
+  return null;
+}
+function renderLog() {
+  const ul = $('#logList'); ul.textContent = ''; const list = Object.entries(P.log || {}).sort((a, b) => a[0] < b[0] ? 1 : -1);
+  for (const [, e] of list) {
+    const t = logText(e); if (!t) continue;
+    const li = document.createElement('li'), row = document.createElement(e.w ? 'button' : 'div'), n = document.createElement('b'), tx = document.createElement('span');
+    if (e.w) row.type = 'button'; n.textContent = e.n; tx.append(n, ' ' + t[0] + (t[1] ? ':' : '')); row.appendChild(tx);
+    if (t[1]) { const w = document.createElement('span'); w.className = 'lw'; w.textContent = t[1]; row.appendChild(w); }
+    if (e.w) row.onclick = () => { // naar dit woord in de puzzel
+      const s = slots.find(s => s.dir === e.d && s.r === e.r && s.c === e.c) || slots.find(s => slotKey(s) === e.w); $('#mLog').hidden = true; if (!s) return;
+      cur = { r: s.r, c: s.c }; dir = s.dir; popFor = null; renderAll(); sendPresence(); goToWord();
+    };
+    li.appendChild(row); ul.appendChild(li);
+  }
+  if (!ul.children.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Nog niets te zien. Vanaf nu staat hier wie wat heeft ingevuld of veranderd.'; ul.appendChild(li); }
+}
+$('#bLog').onclick = () => { setKbd(false); flushLog(); $('#mLog').hidden = false; renderLog(); $('#mLog .sheet').scrollTop = 0; $('#logList').scrollTop = 0; };
+$('#bLogClose').onclick = () => { $('#mLog').hidden = true; };
+$('#mLog').onclick = e => { if (e.target === e.currentTarget) $('#mLog').hidden = true; };
+addEventListener('pagehide', flushLog); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushLog(); });
 
 /* ---------- account ---------- */
 const isAnon = () => !auth || !auth.currentUser || auth.currentUser.isAnonymous;
