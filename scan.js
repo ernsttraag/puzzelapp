@@ -45,7 +45,15 @@ async function sample(prompt, { images = [], signal, onText } = {}) {
 }
 
 /* ---------- foto's ---------- */
-function loadImg(file) { return new Promise((res, rej) => { const img = new Image(), u = URL.createObjectURL(file); img.onload = () => res(img); img.onerror = () => rej(new Error('Dit bestand kon niet als afbeelding worden geopend')); img.src = u; }); }
+// Foto's blijven alleen in het geheugen zolang de scan ze nodig heeft; daarna maakt freePhotos alles leeg.
+const photos = new Map(); let holdPhotos = false;
+function freePhotos() {
+  for (const [img, u] of photos) { img.onload = img.onerror = null; img.removeAttribute('src'); URL.revokeObjectURL(u); }
+  photos.clear(); SC.grid = null; SC.clues = []; $('#scUI').textContent = ''; ui.btns([]); ui.hideFrame();
+  for (const x of document.querySelectorAll('#mScan img')) x.removeAttribute('src');
+  for (const c of document.querySelectorAll('#mScan canvas')) c.width = c.height = 0;
+}
+function loadImg(file) { return new Promise((res, rej) => { const img = new Image(), u = URL.createObjectURL(file); photos.set(img, u); img.onload = () => res(img); img.onerror = () => rej(new Error('Dit bestand kon niet als afbeelding worden geopend')); img.src = u; }); }
 function crop(img, box, max, q, wantUrl) {
   return new Promise((res, rej) => {
     const b = box || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
@@ -78,7 +86,7 @@ const ui = {
   hideFrame() { $('#scFrame').hidden = true; $('#scPrev').removeAttribute('src'); },
 };
 const open = () => { $('#mScan').hidden = false; };
-const close = () => { $('#mScan').hidden = true; };
+const close = () => { $('#mScan').hidden = true; if (!scanBusy && !lastScan && !holdPhotos) freePhotos(); };
 
 // kader slepen, en randen verslepen om het aan te passen
 async function pickBox(img, title, hint) {
@@ -722,15 +730,16 @@ async function readPuzzle(gImg, gBox, clueParts, dest, st) {
     }
     }
     phase = 'Opslaan'; detail = ''; upd();
-    scanBusy = false; keepAwake(false); lastScan = null; clearScan();
+    scanBusy = false; keepAwake(false); lastScan = null; clearScan(); holdPhotos = true; // tot de puzzel echt is toegevoegd
     if (bgMode) {
       const full = await A.addPuzzle(p, dest, true);
       bgBar('Puzzel klaar: ' + p.title, 'Openen', () => { bgBar(null); bgMode = false; A.openAdded(full); });
     } else { close(); await A.addPuzzle(p, dest); }
+    holdPhotos = false; if ($('#mScan').hidden && !scanBusy) freePhotos(); // staat er al een nieuwe scan open, dan ruimt die alles op
   } catch (e) {
-    scanBusy = false; keepAwake(false);
-    if (ctl.signal.aborted) { bgBar(null); bgMode = false; clearScan(); lastScan = null; return; }
-    console.warn(e);
+    scanBusy = false; keepAwake(false); holdPhotos = false;
+    if (ctl.signal.aborted) { bgBar(null); bgMode = false; clearScan(); lastScan = null; freePhotos(); return; }
+    lastScan = { dest, st }; console.warn(e);
     const m = e.code === 'quota' ? (e.info && e.info.total ? 'Er zijn vandaag al te veel puzzels gescand door iedereen samen. Morgen kan het weer.' : 'Je daglimiet voor scannen is bereikt. Morgen kan het weer.')
       : e.code === 'not_allowed' ? 'Je account mag (nog) niet scannen.'
       : e.code === 'busy' || e.code === 'http_429' || (e.info && e.info.status === 429) ? 'Claude heeft het even te druk. Probeer het over een minuut opnieuw.'
